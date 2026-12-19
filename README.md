@@ -1,5 +1,11 @@
 # DailyLifeDistributor
 
+> **Rebuild in progress.** A desktop (Electron + TypeScript) replacement is
+> being built in `desktop/`; see `docs/rebuild/plan.md`, the step-by-step
+> `docs/rebuild/build-guide.md` and `docs/rebuild/build-tracker.md`. This
+> README describes the current Python app, which stays in service until the
+> cutover.
+
 A Flask app that takes **one day's worth of media** — described by an Excel
 planning sheet — and publishes it to every platform a daily-devotional
 ("Daily Life") program needs, in one guided workflow. You pick the media
@@ -36,21 +42,29 @@ Additional capabilities:
 
 - **Browser folder pickers + filename date matching.** You pick a folder per
   media category in the browser; the server matches filenames to dates by
-  parsing many formats (YYMMDD, DDMMYY, DDMMYYYY, YYYYMMDD, MMDD). Ambiguous
+  parsing many formats (YYMMDD, DDMMYY, DDMMYYYY, YYYYMMDD, MMDD, M-DD). Ambiguous
   6-digit dates surface under both candidate dates.
 - **Excel-driven metadata.** You upload your planning spreadsheet once per
   browser session and map its columns (incl. a transcript column) on the
   dashboard; titles, descriptions, tags, scripture, prayer, etc. come from it.
 - **AI title suggestions.** Feeds the spreadsheet's mapped **transcript column**
-  to a locally-running LLM (Ollama / llama3.2) to suggest titles — no audio
-  transcription, no extra upload.
+  to an OpenAI-compatible local LLM (the bundled llamafile on the Mac, Ollama on
+  the VPS) to suggest titles — no audio transcription, no extra upload.
 - **Parallel uploads with live progress.** All platforms for all selected
   dates run on a thread pool; per-row progress (bytes, processing phase,
   success/error) streams to the browser via Server-Sent Events.
 - **Cross-platform sequencing.** The Rock Email row for a date waits for that
   date's YouTube Video upload to finish so it can embed the real watch URL.
-- **History & resume.** Every attempt is recorded in SQLite; an interrupted
-  session can be resumed.
+- **History & idempotent re-run.** Every attempt is recorded in SQLite. There is
+  no server-side resume: re-run the same dates and the ones that already
+  succeeded on a platform are skipped.
+- **Preflight.** `/preflight/check` and `/preflight/dryrun` check tokens,
+  saved logins, matched media and required fields before a run.
+- **Hybrid upload agent (optional).** A small desktop agent (Windows / macOS)
+  pairs with the hosted app and runs the uploads on your own machine, from
+  `/download/agent`; enable with `HYBRID_AGENT_ENABLED=true`.
+- **Multi-user accounts.** Organizations, roles (owner / manager / user),
+  invitations, TOTP or email two-factor, recovery codes and an audit log.
 - **Description footers.** Per-platform standing footers are appended
   automatically.
 
@@ -62,7 +76,7 @@ Additional capabilities:
 |---|---|
 | Python **3.11+** | Bundled Python in `bin/python_arm/` or `bin/python_intel/` |
 | `pip install -r requirements.txt` | Same, installed into the bundled Python |
-| **Google Chrome** (for SimpleCast / Vista / Rock) | Same |
+| **Google Chrome** or Chromium (for SimpleCast / Vista / Rock) | Same |
 | *Optional:* a local LLM for title ideas | Bundled `bin/llamafile` (auto-started) |
 
 > A modern desktop browser is required for the folder pickers
@@ -73,8 +87,11 @@ Additional capabilities:
 > only need it for the Mac launch script. For a plain `python app.py` run you
 > just need the table's left column.
 
-The Playwright **pip package** is enough — we drive the system Chrome via
-`channel='chrome'`, so you do **not** need to run `playwright install`.
+The Playwright **pip package** is enough — by default we drive the system
+Chrome via `channel='chrome'`, so you do **not** need to run `playwright
+install`. A `*_CHROME_PATH` variable points at another browser binary (the
+Docker image uses Debian's Chromium), and `DLD_USE_BUNDLED_CHROMIUM` uses
+Playwright's own Chromium instead.
 
 ---
 
@@ -89,11 +106,12 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Then open **http://localhost:8080**.
+Then open **http://localhost:8080** (the public landing page) and sign in; the
+upload dashboard is at `/dashboard`.
 
 `launch_mac.command` auto-detects CPU architecture, selects the bundled Python,
 starts `bin/llamafile` for title suggestions on port 8081, and starts Flask on
-port 8080. (Access is gated by a shared-password login — see [Security model](#security-model). The old loopback-only restriction has been removed so the app can run on a VPS.)
+port 8080 on 127.0.0.1. Access is gated by a per-user login — see [Security model](#security-model).
 
 ---
 
@@ -104,7 +122,7 @@ Do these once. **2–4 are only needed for the platforms you actually enable.**
 ### 1. Pick your files on the dashboard
 
 There is **no directory config** — everything is per browser session. On the
-Setup page (`/`):
+Setup page (`/dashboard`):
 
 1. Pick a folder for each media category (Horizontal Video, Vertical Video,
    Podcast, Thumbnails, Email Thumbnails) with the folder pickers.
@@ -144,13 +162,15 @@ equivalent) to the binary.
 
 | Page | Route | What you do there |
 |---|---|---|
-| **Login** | `/login` | Enter the shared password to begin a session. |
-| **Setup** | `/` | Pick media folders + spreadsheet, map columns, match dates, select dates + platforms, and run the batched upload (progress streams over SSE). Keep the tab open while it runs. |
-| **Calendar** | `/calendar` | Calendar view of what's already scheduled/published across sources; refresh from YouTube/Rock. |
+| **Landing** | `/` | Public product page. |
+| **Login** | `/login` | Username + password, then the 2FA step if enabled. First login forces a password change. |
+| **Setup** | `/dashboard` | Pick media folders + spreadsheet, map columns, match dates, select dates + platforms, and run the batched upload (progress streams over SSE). Keep the tab open while it runs. |
+| **Calendar** | `/calendar` | Calendar view of what's already scheduled/published; refresh pulls from every platform source (YouTube, SimpleCast, Vista Social, Rock, Rock Email). |
 | **History** | `/history` | Past sessions and per-platform outcomes (success/URL/error). |
-| **Settings** | `/settings` | Run/clear each service login, authorize YouTube, check the LLM (title) backend status, manage encrypted secrets, change the shared password. |
+| **Settings** | `/settings` | Run/clear each service login, authorize YouTube, check the LLM (title) backend status, manage encrypted secrets. Sub-pages: `/settings/2fa`, `/settings/security`, `/settings/members` (invite, roles), `/settings/devices` (paired agents), `/settings/audit-log`. |
+| **Admin** | `/admin/*` | Program owner only: all organizations, all users, the global audit log. |
 
-**Typical run:** open `/` → pick folders + spreadsheet → map columns →
+**Typical run:** open `/dashboard` → pick folders + spreadsheet → map columns →
 **Match dates** → select dates + platforms → **Upload** and watch progress.
 The upload runs in batches of 4 dates; already-succeeded dates are skipped on a
 re-run, so an interrupted run is safe to resume by re-selecting the rest.
@@ -166,15 +186,16 @@ re-run, so an interrupted run is safe to resume by re-selecting the rest.
 | `client_secrets.json` | Google OAuth client you provide | no (migrated to encrypted store on first boot) |
 | `token.json` | YouTube refresh token (auto-generated) | no (migrated to encrypted store) |
 | `*_session.json` | Saved Playwright browser sessions (auto-generated) | no (migrated to encrypted store) |
-| `state.db` | SQLite — `sessions`, `upload_history`, `image_history`, `external_calendar_items` | no |
+| `state.db` | SQLite — upload history, secrets, users/orgs, audit log, quota (see [schema](#statedb-schema)) | no |
 
 ### `config.yaml` highlights
 
 - `platforms` — global on/off per platform. Defaults: YouTube Video, YouTube
-  Shorts, and SimpleCast **on**; Vista Social, Rock, and Rock Email **off**
+  Shorts, SimpleCast and Vista Social **on**; Rock and Rock Email **off**
   (opt-in).
 - `scheduling` — default publish time per platform and the `timezone` used for
-  scheduling and YouTube quota reset.
+  scheduling (the YouTube quota day is always Pacific time).
+- `youtube` — category, privacy, made-for-kids and `daily_quota` (10000).
 - `defaults.elements` — which sub-elements (thumbnail / title / description /
   tags / schedule, plus Rock children) are active.
 - `description_footers` — text appended to descriptions per platform.
@@ -183,10 +204,11 @@ re-run, so an interrupted run is safe to resume by re-selecting the rest.
   for the per-platform breaker that fast-fails a repeatedly-broken platform for
   the rest of a run (see the RUNBOOK "Health / triage" notes).
 - `upload.youtube_wait_timeout_seconds` — how long the Rock Email row waits for
-  its YouTube Video sibling's watch URL (default 1800).
-- `llm` — besides `model` / `num_title_suggestions`, the title call's
-  `temperature`, `max_tokens`, `request_timeout_seconds`, `health_timeout_seconds`,
-  and a `circuit_breaker` block are all tunable here.
+  its YouTube Video sibling's watch URL (default 7200, i.e. 2 hours).
+- `llm` — `num_title_suggestions`, the title call's `temperature`,
+  `max_tokens`, `request_timeout_seconds`, `health_timeout_seconds`, and a
+  `circuit_breaker` block. The endpoint and model come from `LLM_BASE_URL` /
+  `LLM_MODEL`, not from `llm.backend` / `llm.port`.
 
 Media folders, the spreadsheet, and the column mapping are **not** in
 `config.yaml` anymore — they're picked per browser session on the dashboard.
@@ -195,7 +217,8 @@ Media folders, the spreadsheet, and the column mapping are **not** in
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `FLASK_SECRET_KEY` | random per process | Signs the Flask session cookie. **Set this** or sessions reset on every restart. |
+| `FLASK_SECRET_KEY` | random per process | Signs the Flask session cookie. **Set this** or sessions reset on every restart. Required when `HOSTED`. |
+| `HOSTED` | unset | `true` (or a `/data/HOSTED` file) marks the VPS deploy: stricter boot checks (`core/env_validation.py`). |
 | `DLD_UPLOAD_TMP` | `/data/uploads` if `/data` exists, else `./.uploads` | Where transiently-uploaded media is reassembled per run. On the VPS this is on the `dld-data` volume. |
 | `FLASK_PORT` | `8080` | Override the bind port. |
 | `FLASK_DEBUG` | `false` | Enable Flask's debug reloader. |
@@ -206,10 +229,17 @@ Media folders, the spreadsheet, and the column mapping are **not** in
 | `SIMPLECAST_CHROME_PATH` | (auto) | Full path to Chrome if `channel='chrome'` can't find it. |
 | `VISTA_SOCIAL_*` / `ROCK_*` | parallel | Same headless / login-timeout / chrome-path knobs for the other Playwright uploaders. |
 | `SECRET_ENC_KEY` | (required) | Fernet master key for the encrypted secret store. The app refuses to start without it. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. |
-| `INITIAL_ADMIN_PASSWORD` | (first boot) | Seeds the shared login password on first start; change it later in Settings. |
-| `ALLOWED_HOSTS` | (unset) | Comma-separated hostnames the app accepts (your VPS domain). Unset = no host restriction (local dev). |
-| `SESSION_COOKIE_SECURE` | `true` | Whether the session cookie requires HTTPS. **Set `false` for local `python app.py` over plain http**, or login will appear to succeed but every next request bounces back to the login page. |
-| `LLM_BASE_URL` | `http://localhost:8081` | OpenAI-compatible endpoint for Shorts title suggestions. Default is the bundled llamafile. For Ollama: `http://localhost:11434`. |
+| `PROGRAM_OWNER_EMAIL` + `INITIAL_ADMIN_PASSWORD` | (first boot) | Create the first program-owner user and default org; that user must change the password on first login. |
+| `LEGACY_PASSWORD_ENABLED` | `false` | `true` re-enables the old single shared password (USB build only; refused with `HOSTED`). |
+| `ALLOWED_HOSTS` | (unset) | Comma-separated hostnames the app accepts (your VPS domain). Unset = no host restriction (local dev); required when `HOSTED`. |
+| `SESSION_COOKIE_SECURE` | `true` | Whether the session cookie requires HTTPS. **Set `false` for local `python app.py` over plain http**, or login will appear to succeed but every next request bounces back to the login page. Refused when `HOSTED`. |
+| `RESEND_API_KEY`, `RESEND_FROM_ADDR`, `BASE_URL` | unset / — / `https://autoalert.pro` | Outbound email (invites, recovery, new-device alerts). No key = no email. |
+| `HYBRID_AGENT_ENABLED` | unset | `true` enables the desktop-agent upload path. |
+| `DLD_STATE_DB` | `./state.db` | Path to the SQLite file. |
+| `DLD_MAX_RUN_BYTES`, `DLD_DISK_MIN_FREE_BYTES` | 40 GiB / — | Per-run upload cap and the free-space floor. |
+| `DLD_USE_BUNDLED_CHROMIUM` | unset | Use Playwright's Chromium instead of system Chrome. |
+| `RATELIMIT_ENABLED`, `RATELIMIT_STORAGE_URI`, `MAX_CONTENT_LENGTH_BYTES`, `DLD_DISABLE_SCHEDULER` | | Rate limiting, request size, and turning off the background jobs (tests). |
+| `LLM_BASE_URL` | `http://localhost:8081` | OpenAI-compatible endpoint for title suggestions and stock-photo keywords. Default is the bundled llamafile. For Ollama: `http://localhost:11434`. |
 | `LLM_MODEL` | `local` | Model name sent to that endpoint. llamafile ignores it (`local`); Ollama needs a real name, e.g. `llama3.2`. |
 
 ---
@@ -234,7 +264,9 @@ pip install -r requirements.txt
 ```bash
 SECRET_ENC_KEY=...            # generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 FLASK_SECRET_KEY=...          # set a STABLE value (any long random string) so sessions survive restarts
-INITIAL_ADMIN_PASSWORD=...    # seeds the login on first boot; change it in Settings afterward
+PROGRAM_OWNER_EMAIL=...       # first program-owner user (with INITIAL_ADMIN_PASSWORD)
+INITIAL_ADMIN_PASSWORD=...    # their first password; changed at first login
+HOSTED=true
 ALLOWED_HOSTS=uploader.example.com   # your VPS hostname(s)
 SESSION_COOKIE_SECURE=true    # you are behind HTTPS (see step 4)
 ```
@@ -284,6 +316,11 @@ from the **Settings** page; everything is encrypted at rest with `SECRET_ENC_KEY
 - **`/health`** — JSON probe for `state.db` writability, the LLM endpoint
   (`LLM_BASE_URL`, default llamafile on 8081), and the Chrome path. Returns HTTP
   503 if anything is down. Curl this first when something is wrong.
+- **`/health/details`** — always-200 telemetry: breakers, agents online, email
+  configured, YouTube quota, encryption key set. **`/health/alerts`** is the
+  status-code-only version for uptime monitors.
+- `docs/RUNBOOK.md` (operations), `docs/release-runbook.md` (agent releases),
+  `docs/multi-tenant-migration-and-setup.md`, `docs/preship_checklist.md`.
 - **`logs/daily_life.log`** — rotating log file (5 MB × 5 backups).
 
 ### Recovery runbook
@@ -303,16 +340,22 @@ from the **Settings** page; everything is encrypted at rest with `SECRET_ENC_KEY
 
 ### `state.db` schema
 
-Managed by `core/db.py:init_db()`:
+Managed by `core/db.py:init_db()` (and `core/quota.py` for the quota table):
 
-- `sessions` — workflow-state JSON + label + status; one row per run, used to
-  resume after a crash.
+- `sessions` — workflow-state JSON + label + status, one row per run.
 - `upload_history` — one row per platform attempt: `success`, `url`,
-  `scheduled_time`, `error`. Powers the History page.
-- `image_history` — Unsplash image attribution log for the Rock Vistas
-  integration.
-- `external_calendar_items` — cached calendar items pulled from YouTube/Rock
-  for the Calendar page.
+  `scheduled_time`, `error`. Powers the History page and the re-run skip.
+- `image_history` — stock-photo log for the Rock Vista items (no repeats).
+- `external_calendar_items` — cached items pulled from every platform for the
+  Calendar page.
+- `secrets` — encrypted credentials and browser sessions.
+- `organizations`, `users`, `org_memberships`, `org_settings`,
+  `invitations`, `recovery_codes`, `recovery_requests`, `email_2fa_codes`,
+  `login_ip_sightings` — accounts and sign-in.
+- `audit_log`, `audit_log_archive` — security audit trail (rows older than a
+  year move to the archive nightly).
+- `agent_devices`, `agent_pairing_codes` — paired desktop agents.
+- `youtube_quota`, `yt_quota_usage`, `platform_locks` — quota and run locks.
 
 Inspect with:
 
@@ -322,10 +365,10 @@ sqlite3 state.db ".schema"
 
 ### YouTube quota
 
-`QUOTA_COSTS` in `app.py` tracks estimated API units per operation (video
-upload = 100, thumbnail = 50, etc.) against a `DAILY_QUOTA` of 10,000. Counters
-live in the Flask session and reset on the calendar day in
-`scheduling.timezone`.
+`QUOTA_COSTS` in `core/quota.py` tracks estimated API units per operation
+(video upload = 100, thumbnail = 50, list calls = 1, search = 100) against
+`DAILY_QUOTA` (`youtube.daily_quota`, 10,000). Usage is stored in `state.db`
+and resets at midnight Pacific time, when Google resets the quota.
 
 ---
 
@@ -336,14 +379,18 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-Integration tests in `tests/integration/` hit live network sources and are
-skipped by default; opt in with the env vars documented in their docstrings.
+`pytest` collects `tests/` and `agent/tests/` (see `pytest.ini`). Integration
+tests in `tests/integration/` hit live services and are skipped unless real
+credentials are present; browser/VNC tests need `RUN_BROWSER_TESTS`.
+
+The desktop rebuild has its own checks: `npm --prefix desktop ci`, then
+`npm --prefix desktop run check`.
 
 ---
 
 ## Security model
 
-- **Access control: shared-password login.** Every route except `/login`, `/health`, and static assets requires an authenticated session (signed cookie, `HttpOnly` / `SameSite=Lax` / `Secure`). The first password is seeded from `INITIAL_ADMIN_PASSWORD` and changeable in Settings; failed logins are rate-limited per IP. (The old loopback-only `before_request` guard has been removed so the app can be hosted on a VPS.)
+- **Access control: per-user login.** Argon2id passwords, optional (or org-enforced) TOTP / email two-factor, recovery codes, and an audit log. Every route requires an authenticated session (signed cookie, `HttpOnly` / `SameSite=Lax` / `Secure`) except the landing page, `/login` and its 2FA / first-password steps, `/invite/accept`, `/recover`, the `/health*` probes, `/sessions/status` and static assets. Failed logins are rate-limited (Flask-Limiter plus a per-IP lockout). The legacy shared password is available only with `LEGACY_PASSWORD_ENABLED=true` on a non-hosted install.
 - **Host validation:** when `ALLOWED_HOSTS` is set, the `Host` header must match one of the configured hostnames (DNS-rebind defense). Unset means no host restriction (local dev).
 - **CSRF:** state-changing requests must be same-origin (`Sec-Fetch-Site`) or
   carry an `Origin`/`Referer` matching the host.
@@ -356,7 +403,8 @@ skipped by default; opt in with the env vars documented in their docstrings.
 ## Architecture (pointer)
 
 Single Flask app (`app.py`) backed by `core/` (scanning, Excel parsing,
-session state, transcription, LLM, SQLite, encryption), `blueprints/` (the routes/pages
-above), and `uploaders/` (YouTube, SimpleCast, Vista Social, Rock). **`CLAUDE.md`
+session state, LLM, SQLite, encryption, accounts and orgs, the agent relay),
+`blueprints/` (the routes/pages above), `uploaders/` (YouTube, SimpleCast,
+Vista Social, and the `rock/` package), and `agent/` (the desktop upload agent). **`CLAUDE.md`
 is the full engineering reference**; this README is the operator/first-timer
 guide.

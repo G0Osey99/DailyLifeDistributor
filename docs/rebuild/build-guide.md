@@ -1014,6 +1014,8 @@ Notes:
 | `description` | used by Rock Daily Experience (tooltip) | not used there |
 | Unused settings | `sc_thumbnail`, `simplecast.default_season` / `explicit`, `llm.model` | never read |
 
+CLAUDE.md and README.md were corrected against the code on 2026-12-19 (wait, quota, routes, login model, tables, config defaults). The table above records what they said when this guide was written; the code still wins.
+
 ### §B — Platform facts to confirm
 
 From the plan's sources, which were read through search summaries only (plan "Sources"). Confirm each before building on it (rule 2), and replace "to confirm" with what you found and the date.

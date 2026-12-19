@@ -4,6 +4,13 @@
 > `docs/rebuild/build-guide.md`. The rest of this file describes the legacy
 > Python app, which keeps running until cutover (guide D12). Where this file
 > and the legacy code disagree, guide Part 5 §A has the checked facts.
+>
+> **Desktop quick reference** (Node 24, run from the repo root):
+> `npm --prefix desktop ci` · `npm --prefix desktop run check` (Biome, `tsc`,
+> Vitest) · `npm --prefix desktop run dld -- doctor` · `python3
+> scripts/check_prompts.py`. Progress lives in `docs/rebuild/build-tracker.md`,
+> each step's notes in `docs/rebuild/build-log/`, and the Phase 0 answers in
+> `docs/rebuild/access.md`. CI: `.github/workflows/desktop.yml` (macOS).
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
@@ -20,12 +27,12 @@ This script auto-detects architecture, selects the bundled Python from `bin/pyth
 pip install -r requirements.txt
 python app.py
 ```
-The app opens at `http://localhost:8080` with a login gate (session cookie, HttpOnly/SameSite=Lax). Access is controlled by a shared password set via `INITIAL_ADMIN_PASSWORD` on first boot.
+The app opens at `http://localhost:8080`: `/` is the public landing page and the upload dashboard is `/dashboard`, behind a login gate (session cookie, HttpOnly/SameSite=Lax). The default login is per-user (multi-tenant, see below); first boot needs `PROGRAM_OWNER_EMAIL` + `INITIAL_ADMIN_PASSWORD` to seed the program owner. The old shared-password gate only works with `LEGACY_PASSWORD_ENABLED=true` and never with `HOSTED`. `launch_mac.command` runs `flask run --host=127.0.0.1 --port=8080` and sets the three `*_HEADLESS` vars to `true`.
 
 **Dependencies:**
 - `bin/llamafile` — bundled LLM server (llama3.2) for title suggestions; started by the launch script, listens on port 8081 (the hosted deploy uses Ollama instead via `LLM_BASE_URL`)
 - `bin/python_arm/` / `bin/python_intel/` — bundled Python environments (not tracked in git)
-- **Playwright + Google Chrome** — required for the SimpleCast uploader. The `playwright` pip package is enough; we drive the system Chrome via `channel=''chrome''`, so `playwright install` is NOT needed.
+- **Playwright + a Chrome/Chromium** — required for the SimpleCast, Vista Social and Rock uploaders. `core/playwright_session.py:chromium_launch_kwargs` picks, in order: an explicit `*_CHROME_PATH`; Playwright's bundled Chromium when `DLD_USE_BUNDLED_CHROMIUM` is set (the agent downloads it on first run, `agent/chromium.py`); otherwise the system Chrome via `channel='chrome'` (no `playwright install` needed). The Docker image points the `*_CHROME_PATH` vars at Debian's `/usr/bin/chromium`.
 - Whisper/ffmpeg are **gone** — title suggestions read a mapped transcript column from the spreadsheet (see the browser-streaming pipeline below), not transcribed audio.
 
 ## Configuration
@@ -35,8 +42,12 @@ The app opens at `http://localhost:8080` with a login gate (session cookie, Http
 - `platforms` — enable/disable YouTube Video, YouTube Shorts, Simplecast, Rock, Rock Email, Vista Social globally
 - `defaults.elements` — per-element upload toggles (thumbnail, title, description, tags, schedule)
 - `description_footers` — appended to descriptions per platform
-- `llm` — model, number of title suggestions, backend, port
-- `upload.max_workers` — thread-pool size for parallel platform uploads (default 4)
+- `llm` — `num_title_suggestions`, `temperature`, `max_tokens`, `request_timeout_seconds`, `health_timeout_seconds`, `circuit_breaker`. The endpoint and model come from the env vars `LLM_BASE_URL` (default `http://localhost:8081`) and `LLM_MODEL` (default `local`); `llm.backend`, `llm.port` and `llm.model` are not read by the title generator.
+- `youtube` — `default_category_id`, `default_privacy`, `made_for_kids`, `daily_quota` (10000)
+- `upload` — `max_workers` (default 4), `circuit_breaker` (`failure_threshold` 3, `recovery_timeout_seconds` 120), `youtube_wait_timeout_seconds` (7200)
+- `calendar_refresh` — window and sources for the Calendar page refresh
+
+`platforms` defaults: YouTube Video, YouTube Shorts, SimpleCast and Vista Social **on**; Rock and Rock Email **off**.
 
 Media folders, the planning spreadsheet, and the column mapping are **not** in
 `config.yaml` — they are picked per browser session on the dashboard and the
@@ -51,6 +62,8 @@ mapping lives in the Flask session (see the browser-streaming pipeline below).
   - `SIMPLECAST_HEADLESS` — `"true"` to hide the Chrome window once a session is cached (first-run login is always headed)
   - `SIMPLECAST_LOGIN_TIMEOUT` — seconds to wait for first-run manual login (default 300)
   - `SIMPLECAST_CHROME_PATH` — full path to Chrome if not in a standard location
+- Vista Social / Rock: the same `VISTA_SOCIAL_*` / `ROCK_*` headless, login-timeout and chrome-path knobs, plus `ROCK_BASE_URL`, `VISTA_SCHEDULE_ADVANCE_TIMEOUT`, `VISTA_MEDIA_TIMEOUT_MS`
+- Hosted / limits: `HOSTED` (or a `/data/HOSTED` marker), `SECRET_ENC_KEY` (always required), `ALLOWED_HOSTS` and `FLASK_SECRET_KEY` (required when hosted), `SESSION_COOKIE_SECURE` (`false` refused when hosted) — all checked at boot by `core/env_validation.py`; `DLD_STATE_DB`, `FLASK_PORT`, `FLASK_DEBUG`, `RATELIMIT_ENABLED`, `RATELIMIT_STORAGE_URI`, `MAX_CONTENT_LENGTH_BYTES`, `DLD_MAX_RUN_BYTES` (default 40 GiB), `DLD_DISK_MIN_FREE_BYTES`, `DLD_DISABLE_SCHEDULER`, `DLD_RELEASES_DIR`, `AGENT_RELEASE_PRIVATE_KEY`
 
 The legacy `SIMPLECAST_API_KEY` / `SIMPLECAST_SHOW_ID` variables are no longer used — the REST integration was retired (see SimpleCast section below).
 
@@ -63,10 +76,10 @@ The legacy `SIMPLECAST_API_KEY` / `SIMPLECAST_SHOW_ID` variables are no longer u
 
 ## Architecture Overview
 
-This is a single-file Flask app (`app.py`) backed by `core/` modules and four uploaders (YouTube, SimpleCast, Vista Social, Rock — Rock itself spans the Daily Experience orchestrator + the Rock Email sub-uploader), with a small SQLite database for session/history persistence.
+`app.py` is the Flask app factory (`create_app`): it registers the blueprints in `blueprints/` (auth, admin, agent, audit, calendar, download, history, impersonation, invitations, landing, media, members, preflight, recovery, remote_login, scan, settings, twofa, upload), wires the gates (auth, 2FA enforcement, CSRF, Flask-Limiter) and starts the APScheduler jobs. Logic lives in `core/`; there are four uploaders (YouTube, SimpleCast, Vista Social, Rock — Rock itself spans the Daily Experience orchestrator + the Rock Email sub-uploader). State is one SQLite file (`state.db`, about 25 tables).
 
 **User workflow (browser-streaming pipeline — see its own section below):**
-1. **Setup** (`/`) — pick per-category media folders + spreadsheet in the browser, map columns, match dates (`/media/scan`), select dates + platforms
+1. **Setup** (`/dashboard`; `/` is the public landing page) — pick per-category media folders + spreadsheet in the browser, map columns, match dates (`/media/scan`), select dates + platforms
 2. **Upload** — the browser orchestrates a batched, chunked upload to `/media/*`; per-batch progress streams via SSE at `/upload/stream`
 3. **History** (`/history`) — past sessions and per-row upload outcomes loaded from SQLite
 
@@ -74,10 +87,10 @@ This is a single-file Flask app (`app.py`) backed by `core/` modules and four up
 
 **Core modules (`core/`):**
 - `media_session.py` — per-run temp dir lifecycle (`RunDir`), the single-active `RunLock`, the orphan sweep, and the free-space precheck for the streaming pipeline
-- `file_scanner.py` — `parse_names(filenames)` matches dates from a list of filenames (no filesystem) using multi-format digit extraction (YYMMDD, DDMMYY, DDMMYYYY, YYYYMMDD, MMDD); 6-digit ambiguity surfaces the file under both candidate dates.
+- `file_scanner.py` — `parse_names(filenames)` matches dates from a list of filenames (no filesystem) using multi-format digit extraction (YYMMDD, DDMMYY, DDMMYYYY, YYYYMMDD, MMDD, and 3-digit M-DD); 6-digit ambiguity surfaces the file under both candidate dates.
 - `excel_parser.py` — `parse_spreadsheet(path, mapping)` reads an uploaded `.xlsx` at an arbitrary path with a per-session column mapping (incl. `transcript_column`)
 - `session_state.py` — in-memory singleton (`session`); `ReviewEntry` dataclass holds all per-date fields (incl. `transcript`); `UploadElements` controls which upload components are active per platform
-- `llm_title_gen.py` — calls the LLM''s OpenAI-compatible API to generate title suggestions from the mapped transcript text; results cached by text hash
+- `llm_title_gen.py` — calls the LLM's OpenAI-compatible API to generate title suggestions from the mapped transcript text; results cached by text hash
 - `db.py` — thin SQLite wrapper (`state.db`). Tables incl. `sessions` and `upload_history`; `has_successful_upload()` powers the idempotent re-run skip.
 
 **Uploaders (`uploaders/`):**
@@ -85,10 +98,10 @@ This is a single-file Flask app (`app.py`) backed by `core/` modules and four up
 - `simplecast_uploader.py` — **Playwright-driven browser automation** (see below). No REST API.
 
 **Upload flow:**
-`/upload` snapshots `session.entries` and the summary, then spawns a background thread (`_run_upload_job`) which uses a `ThreadPoolExecutor` (`config.upload.max_workers`, default 4) to run all platform uploads in parallel. Per-row events (`start`, `upload_progress`, `phase_change`, `processing_start`/`processing_done`, `success`, `error`, `skip`, `done`) are pushed onto a per-job `queue.Queue` and streamed to the browser via SSE at `/upload/stream?job_id=...`. The job store (`_jobs` dict in `app.py`) maps job IDs to queues. Each completed row is also written to `upload_history` via `core.db.record_upload`, and the session is marked completed in the `sessions` table when the job finishes.
+`POST /media/batch/run` registers a job in `core.upload_jobs` (`register_job` / `get_job` / `drop_job` / `reap_stale_jobs`) and runs `run_batch` on a worker thread, which uses a `ThreadPoolExecutor` (`config.upload.max_workers`, default 4) to run all platform uploads in parallel. Each row also takes the per-(org, platform) lock in `platform_locks`. Per-row events (`start`, `upload_progress`, `phase_change`, `processing_start`/`processing_done`, `success`, `error`, `skip`, `done`) go onto the job's queue and stream to the browser via SSE at `/upload/stream?job_id=...`. `POST /upload/<job_id>/cancel` cancels either path (`upload_jobs.signal_cancel` for web jobs, a `cancel_job` frame for agent jobs). Each completed row is written to `upload_history` via `core.db.record_upload`. The agent path keeps its own job map in `core/agent_dispatch.py`.
 
 **YouTube quota tracking:**
-`QUOTA_COSTS` in `app.py` tracks estimated API units per operation (video upload=100, thumbnail=50, etc.) against a `DAILY_QUOTA` of 10,000 units, stored in the Flask session.
+`core/quota.py` tracks estimated API units per operation (`QUOTA_COSTS`: video upload=100, thumbnail=50, list calls 1, search 100) against `DAILY_QUOTA` (`youtube.daily_quota`, 10,000). Usage is stored in SQLite (`youtube_quota`, plus per-org `yt_quota_usage`) and the day rolls over at midnight America/Los_Angeles, when Google resets the quota.
 
 ## Browser-streaming media pipeline (`blueprints/media.py`, `static/js/dld_pipeline.js`)
 
@@ -97,13 +110,14 @@ computer; the browser streams it to the VPS just-in-time, in batches, so the
 ~80 GB box holds at most a few dates' files at once.
 
 **Per browser session:** the column mapping + the cached spreadsheet are keyed
-to a `media_sid` minted into the Flask session cookie. **Per process:** a single
-`RunLock` (one upload run at a time) and per-run temp dirs under
+to a `media_sid` minted into the Flask session cookie. **Per user:** a
+`PerUserRunLock` (one upload run per user at a time; different users can run
+at once, guarded by `platform_locks`) and per-run temp dirs under
 `DLD_UPLOAD_TMP` (`/data/uploads` on the VPS).
 
 **Flow (all routes auth-gated):**
 1. `POST /media/spreadsheet` (multipart) caches the `.xlsx` per session → returns sheet names; `GET /media/spreadsheet/columns?sheet=` lists columns; `POST /media/mapping` stores the column mapping in `flask.session["excel_mapping"]`.
-2. `POST /media/scan` (`{categories: {cat: [filenames]}}`) → `parse_names` groups by date + attaches `parse_spreadsheet` metadata per matched date.
+2. `POST /media/scan` (`{categories: {cat: [filenames]}}`) → `parse_names` groups by date + attaches `parse_spreadsheet` metadata per matched date. With a mapped sheet loaded, filename dates that have no sheet row are dropped. `POST /media/suggest-titles` returns the LLM title suggestions for a date.
 3. Upload: `POST /media/run/init` acquires the run lock + a `RunDir` (409 if busy). The browser chunks the selected dates into batches of 4. Per batch: `POST /media/file/new` issues an opaque server uuid `file_id` per distinct physical file, then `File.slice()` → ≤95 MB chunks → sequential `POST /media/upload/chunk` (append-in-order, per-chunk + free-space caps). Once every file is `complete`, `POST /media/batch/run` (reassembly handshake; 409 otherwise) runs `core.upload_jobs.run_batch` against the temp paths, streams progress over the existing `/upload/stream` SSE, and **deletes the batch's temp files** on completion. `POST /media/run/finish` releases the lock + cleans the run dir.
 
 **`core.upload_jobs.run_batch`** points each `ReviewEntry`'s path fields at the
@@ -124,8 +138,8 @@ burning the login timeout on every remaining date — then re-probes after
 transient-retry on the completion POST.
 
 **Disk guarantee** = per-batch delete + run-level `finally` cleanup + an orphan
-sweep (`media_session.sweep_orphans`) wired into `create_app()` startup and the
-remote-login idle reaper + the free-space precheck. **Idempotent skip** is what
+sweep (`media_session.sweep_orphans`, plus `sweep_spreadsheet_cache`) wired into `create_app()` startup and the
+remote-login idle reaper + the free-space precheck (`DLD_DISK_MIN_FREE_BYTES`) + a per-run byte cap (`DLD_MAX_RUN_BYTES`, 40 GiB). **Idempotent skip** is what
 makes the no-resume / re-run model safe — the dashboard re-renders completed
 dates as done so a re-run only sends the rest.
 
@@ -133,34 +147,34 @@ dates as done so a re-run only sends the rest.
 
 The previous SimpleCast integration used the REST API (`SIMPLECAST_API_KEY` + presigned-URL audio PUT). It has been **replaced entirely** with a Playwright script that drives the SimpleCast dashboard the same way a human would. The REST API is no longer touched.
 
-**Why the change:** the REST API was unreliable for the show''s setup (audio-processing/encoding edge cases, scheduling quirks). Driving the dashboard is more robust and matches what the user does manually.
+**Why the change:** the REST API was unreliable for the show's setup (audio-processing/encoding edge cases, scheduling quirks). Driving the dashboard is more robust and matches what the user does manually.
 
 **How it works (`uploaders/simplecast_uploader.py`):**
-1. **Session storage.** Cookies + local storage for the SimpleCast dashboard live in `simplecast_session.json` at the project root (next to `app.py`, on the USB). The session travels with the USB drive — no machine-local Chrome profile is touched.
-2. **Launch.** Playwright launches the system Google Chrome (`channel=''chrome''`, or `SIMPLECAST_CHROME_PATH` if set). No `playwright install` step is required.
+1. **Session storage.** Cookies + local storage for the SimpleCast dashboard are a Playwright `storage_state`. On the USB build that is `simplecast_session.json` at the project root. On the hosted build it is an encrypted blob in the `secrets` table, materialized per org under `.sessions/org_<id>/` (`core/playwright_session.py`). The same applies to the Vista Social and Rock sessions.
+2. **Launch.** Playwright launches the system Google Chrome (`channel='chrome'`, or `SIMPLECAST_CHROME_PATH` if set). No `playwright install` step is required.
 3. **Auth.**
-   - If `simplecast_session.json` exists, it''s loaded as `storage_state`. If headless is enabled and the session has expired, the uploader transparently relaunches headed so the user can re-authenticate.
+   - If `simplecast_session.json` exists, it's loaded as `storage_state`. If headless is enabled and the session has expired, the uploader transparently relaunches headed so the user can re-authenticate.
    - If the session is missing or invalid, a headed Chrome window opens to the SimpleCast login URL and waits up to `SIMPLECAST_LOGIN_TIMEOUT` seconds for the user to log in manually. On success, `context.storage_state(path=...)` writes the session file for future runs.
 4. **New-episode form.** Navigates to the show-scoped `/episodes/new` URL (`_DEFAULT_UPLOAD_URL`, overridable). Fills:
    - Title (`#form-input-title`)
    - Episode Summary (`#form-input-description`)
-   - Episode Notes — CKEditor 5 contenteditable (`.ck-editor__editable`); we focus, select-all, delete, then type, because setting `innerHTML` desyncs CKEditor''s model.
+   - Episode Notes — CKEditor 5 contenteditable (`.ck-editor__editable`); we focus, select-all, delete, then type, because setting `innerHTML` desyncs CKEditor's model.
    - Audio file via the hidden `input[type=file]`, with a fallback to clicking the visible "Browse" link and using `expect_file_chooser`.
 5. **Save.** Waits for the drag-drop prompt to detach (signals audio upload/processing finished), polls until the Save button is enabled (up to `_UPLOAD_TIMEOUT` = 10 minutes), then clicks Save and waits for the URL to leave `/episodes/new`. The episode is now a draft.
 6. **Schedule (optional).** If `entry.podcast_schedule_dt` is set and `sc_schedule` is enabled:
-   - Converts the datetime to `America/New_York` (SimpleCast''s display tz).
+   - Converts the datetime to `America/New_York` (SimpleCast's display tz).
    - Opens the v-calendar `.timeframe-picker`, computes the month delta from the current header (case-insensitive `%B %Y` parse — header is CSS-uppercased), and clicks prev/next exactly that many times instead of read-and-loop (more reliable on fast machines).
    - Clicks the day cell by stable id selector `.vc-day.id-YYYY-MM-DD`, with an aria-label fallback.
    - Sets the three custom `<li value="...">` time dropdowns (hour 00–11 where 00 displays as 12, minute snapped to a 5-min grid, am/pm).
-   - Closes the picker (Escape), clicks the Schedule button once it''s enabled, and confirms the "Are you sure?" dialog by clicking Yes.
+   - Closes the picker (Escape), clicks the Schedule button once it's enabled, and confirms the "Are you sure?" dialog by clicking Yes.
 7. **Progress callbacks.** `progress_callback(phase)` emits: `launching`, `awaiting_login` (first run only), `navigating`, `filling_form`, `uploading_audio`, `publishing`, `scheduling`, `done`.
 8. **Cleanup.** `page.close()` + `browser.close()` in a `finally` block; partial state on errors still leaves the episode as a draft on SimpleCast.
 
 **Selectors and quirks worth remembering** (all defined as `_SEL_*` constants near the top of the file):
-- `.timeframe-picker` carries a `disabled` class as its idle state — that is NOT a readiness signal, so don''t wait for it to clear.
+- `.timeframe-picker` carries a `disabled` class as its idle state — that is NOT a readiness signal, so don't wait for it to clear.
 - The picker title text is uppercased via CSS, so compare case-insensitively against `target.strftime("%B %Y")`.
 - Hour dropdown uses `value="00"` for noon/midnight (displays as 12).
-- Minute dropdown is in 5-minute increments only — snap with `(round(minute/5)*5) % 60`.
+- Minute dropdown is in 5-minute increments only — the whole datetime is rounded to the nearest 5 minutes with a `timedelta`, so 10:58 carries to 11:00 (the old `(round(minute/5)*5) % 60` turned it into 10:00).
 
 ## Rock "Daily Life" email channel (separate from Daily Experience)
 
@@ -186,7 +200,7 @@ Both share `RockBrowserClient` (Playwright + the `rock_session.json` session).
   Rock flows through automatically. SMS mirrors Email by default.
 - **YouTube Link** — the **horizontal** (non-Shorts) watch URL.
 - **Thumbnail** — uploaded from a **separate** media directory
-  (`directories.email_thumbnails`), the YouTube-play-button-overlay variant,
+  (the browser-picked `email_thumbnails` folder category), the YouTube-play-button-overlay variant,
   scanned into `ReviewEntry.email_thumbnail_path`. Distinct from the YouTube
   `thumbnails` dir.
 - Selectors are by stable attribute-id suffix (`id$="attribute_field_NNNNN"`)
@@ -194,7 +208,7 @@ Both share `RockBrowserClient` (Playwright + the `rock_session.json` session).
 
 **"Email after YouTube within a flow, or provided links" rule** — enforced in
 `core/upload_jobs.py`. For each date with a non-skipped `"YouTube Video"` row
-in the same run, the `"Rock Email"` worker **waits** (up to 30 min) for that
+in the same run, the `"Rock Email"` worker **waits** (up to `upload.youtube_wait_timeout_seconds`, default 2 h) for that
 upload's result and uses its `watch?v=` URL. If YouTube Video isn't in the run
 for the date, it falls back to `ReviewEntry.youtube_watch_url`; if neither is
 present the row errors. (FIFO submission guarantees the video row starts before
@@ -233,7 +247,7 @@ call replaces the in-process `_run_batch_worker` thread.
    (`agent/secrets_shim.py`, `agent/db_shim.py`) so the bundled uploaders
    (which `from core import secrets_store` / `from core import db`) see
    the envelope's secrets and emit instead of writing to a SQLite file.
-5. `agent/run_batch.py:run()` resets the breakers, builds a per-run YT
+5. `agent/run_batch.py:run()` resets the `upload:*` breakers, builds a per-run YT
    state, and dispatches each `(row, platform)` through the same
    uploader code paths the web server uses.
 6. Every emitted event frame flows back over the WebSocket to
@@ -312,11 +326,15 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 - `login_ip_sightings` — per-user IP history powering "new device sign-in" emails
 - `platform_locks` — coarse per-org per-platform mutex so two simultaneous runs in the same org don't tangle Playwright sessions
 - `yt_quota_usage` — per-`(org_id, quota_date)` counter, parallel to the global `youtube_quota`
+- `org_settings` — per-org settings sections (`core/org_settings.py`)
+
+Other tables: `sessions`, `upload_history`, `image_history`, `external_calendar_items`, `secrets`, `agent_devices`, `agent_pairing_codes`, `youtube_quota`. `sqlite3 state.db .schema` lists them all.
 
 **Routes — program-owner admin:**
 - `/admin/organizations`, `/admin/organizations/<id>` — list + per-org dashboard
 - `/admin/users` — every user across every org
 - `/admin/audit-log` — global audit feed (org-owners get their own at `/settings/audit-log`)
+- `POST /admin/organizations/<id>/impersonate`, `POST /admin/exit-impersonation` — act as an org (`blueprints/impersonation.py`, `core/org_context.py`)
 
 **Routes — per-user account:**
 - `/settings/2fa`, `/settings/2fa/enable-totp`, `/settings/2fa/verify-totp`, `/settings/2fa/enable-email`, `/settings/2fa/send-email-code`, `/settings/2fa/disable`, `/settings/2fa/recovery-codes`
@@ -327,15 +345,19 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 **Routes — auth + recovery:**
 - `/login` then `/login/2fa` (TOTP) or `/login/email-2fa`
 - `/login/first-password-set` — forced when `users.password_changed_at IS NULL` (every brand-new + invited user)
-- `/recover` (anonymous), `/recover/reset/<token>`, `/recover/admin-approve/<id>` (Owner)
+- `/recover` (anonymous), `/recover/reset` (token in the query/form), `/admin-actions/recovery/<id>/approve` (Owner); a request expires after 48 h
 
 **Routes — invitations + agent download:**
-- `/invite/accept/<token>` (GET form + POST submit) — public, no session
-- `/download/agent`, `/download/agent/windows`, `/download/agent/macos`, `/download/agent/manifest.json` — stable user-facing URLs; the manifest + signed binaries also flow through `/agent/releases/*` for the auto-updater
+- `/invite/accept?token=…` (GET form + POST submit) — public, no session
+- `/download/agent` (OS-detecting page; mints a pairing code when signed in), `/download/agent/windows`, `/download/agent/macos`, `/download/agent/macos-arm64`, `/download/agent/macos-intel` — stable user-facing URLs that redirect to `/agent/releases/<file>`; the manifest is `/agent/releases/manifest.json`
 
 **Routes — session + health:**
 - `/sessions/status` — JSON heartbeat the dashboard polls so a lapsed session triggers a friendly modal (not a silent 401)
+- `/health` — state.db / LLM / Chrome probe, 503 when something is down
 - `/health/details` — operational telemetry (breakers, agents_online, resend_configured, youtube_quota, secret_enc_key_set); always 200, scraped by external monitors
+- `/health/alerts` — status-code-only variant for uptime monitors
+
+**Routes — preflight:** `GET /preflight/check`, `POST /preflight/dryrun` (`blueprints/preflight.py`)
 
 **New env vars:**
 - `PROGRAM_OWNER_EMAIL` — first-boot migration creates this user as program owner (paired with `INITIAL_ADMIN_PASSWORD`)
@@ -344,7 +366,7 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 - `BASE_URL` — public origin used when generating absolute links in outbound emails (default `https://autoalert.pro`)
 
 **Agent GUI + universal2:**
-- `agent/gui.py` — bundled Tkinter window for the desktop agent: pair, show status (online / offline / running job), open update log
+- `agent/gui.py` — bundled CustomTkinter window for the desktop agent: pair, show status (online / offline / running job), open update log
 - `agent/state.py` — durable per-install state (paired token, last device id, settings)
 - The Mac build is now a **universal2** binary (`build_agent.py` + the CI matrix) so one download runs on both Apple Silicon and Intel Macs
 
@@ -385,7 +407,7 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 | `blueprints/agent.py` | Pairing + WebSocket endpoints (`/agent/pair`, `/agent/socket`, `/agent/status`, etc.); device list management |
 | `agent/main.py` | Agent entrypoint: pair → connect → message loop. Spawns `handle_job_plan` on a daemon thread so the receive loop stays responsive; single-job invariant via `_active_job_id` |
 | `agent/dispatch.py` | `handle_job_plan`: installs the credential + db shims, resolves local paths, drives `run_batch.run`, ships every event back through the transport. Also hosts `EventBuffer` (bounded reconnect replay) and `PendingResults` (hello-frame success replay) |
-| `agent/run_batch.py` | Agent-side `run()`: per-run YT state (`_YtState`), `circuit_breaker.reset_all()` at the top, per-platform dispatch into the bundled uploaders, Rock-Email guard when YT was expected but produced no URL |
+| `agent/run_batch.py` | Agent-side `run()`: per-run YT state (`_YtState`), `circuit_breaker.reset_prefix("upload:")` at the top (not `reset_all`, so the LLM/image breakers survive), per-platform dispatch into the bundled uploaders, Rock-Email guard when YT was expected but produced no URL |
 | `agent/secrets_shim.py` | In-memory drop-in for `core.secrets_store`. Surfaces `get/set/delete_secret`, `get/set_blob`, `has_secret`, `materialize_blob_to_tempfile`; every mutation emits a `credentials_updated` event so the server stays the source of truth |
 | `agent/db_shim.py` | In-memory drop-in for `core.db`. Implements only `record_image_use` (the one call uploaders make); everything else raises `NotImplementedError` to surface new coupling loudly |
 | `agent/remote_session.py` | Headless remote-login bridge used when the operator re-authenticates a Playwright session from the web UI while the agent runs the actual login |
@@ -402,7 +424,7 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 | `core/refresh/*.py` | Per-platform "what's currently scheduled" sources: `youtube_source`, `simplecast_source`, `rock_source`, `rock_email_source`, `vista_source`, plus `id_extract` helpers |
 | `core/image_gatherer.py` | Unsplash / Pexels free-stock-image lookup for Rock spotlight/vista/reflection slots + the credits ledger (`docs/credits_*.txt`) |
 | `core/hosted.py` | `is_hosted()` — single source of truth for "are we on the autoalert.pro VPS" branching (env or `/data/HOSTED` marker) |
-| `core/quota.py` | YouTube Data API daily-quota tracker (`QUOTA_COSTS`, `DAILY_QUOTA`, per-op recording in the session) |
+| `core/quota.py` | YouTube Data API daily-quota tracker (`QUOTA_COSTS`, `DAILY_QUOTA`, per-op recording in SQLite, Los Angeles day) |
 | `core/vnc.py` | x11vnc / Xvfb + websockify lifecycle for the hosted remote-login flow; provides the noVNC iframe URL |
 | `core/remote_login.py` | Top-level coordinator for the remote-login state machine (`idle → launching → awaiting_user → saving → done`) consumed by `blueprints/remote_login.py` |
 | `core/remote_login_playwright.py` | Playwright headed-browser driver inside the Xvfb display; writes the resulting `storage_state` to `secrets_store` |
@@ -433,7 +455,16 @@ when `HOSTED` is unset — `app.py` refuses to boot the combination).
 | `blueprints/invitations.py` | Mint invite, public accept GET/POST; audit hooks for sent/revoked |
 | `blueprints/members.py` | Org member list, role change, remove |
 | `blueprints/download.py` | Stable user-facing agent download URLs (Windows .exe, macOS universal2) |
-| `agent/gui.py` | Bundled Tkinter window: pair status, online indicator, current job, update log |
+| `agent/gui.py` | Bundled CustomTkinter window: pair status, online indicator, current job, Activity log (filter + Copy) |
+| `blueprints/preflight.py` | `/preflight/check` + `/preflight/dryrun`: blocking (YouTube token, saved logins) and advisory checks before a run |
+| `blueprints/impersonation.py` / `core/org_context.py` | Program-owner "act as org"; effective-org resolution and `forbidden_during_impersonation` |
+| `core/org_settings.py` | Per-org settings sections backed by `org_settings` |
+| `core/devices.py` | Agent device + pairing-code CRUD, `find_by_hwid`, `set_device_name` |
+| `agent/updater.py` / `agent/signing.py` | Agent auto-update from the signed `manifest.json` |
+| `scripts/check_secret_scoping.py` | CI lint: secrets must be read through the org-scoped helpers |
+| `scripts/build_agent.py` / `agent.spec` | PyInstaller build of the agent (Windows + macOS universal2) |
+| `deploy/` | `Dockerfile`, `docker-compose.yml` (app, ollama, caddy, cloudflared), `Caddyfile`, `start.sh` |
+| `desktop/` | The TypeScript rebuild (see the banner at the top; `docs/rebuild/`) |
 | `agent/state.py` | Durable per-install state (paired token, device id, settings) |
 
 ## Device management + cancel UX (codebase-completion pass)
@@ -462,27 +493,33 @@ Three UX gaps the audit caught and this PR closes:
   `cancel_job` frame to the agent that owns the job. In-flight uploads
   finish; pending platform dispatches emit `error_type=cancelled` events
   and skip. The dashboard surfaces a Cancel button below the upload
-  progress (agent-path only — web-only-path cancel is a future addition).
+  progress. Web-path jobs cancel too: `upload_jobs.signal_cancel` sets the job's cancel event.
   Wire types are documented in
   `docs/superpowers/specs/2026-05-22-hybrid-upload-agent-phase3-design.md`.
 
 ## Commit / push / merge / redeploy workflow
 
 The deploy target is the `dld` container on `dropshippa`, reached over WSL
-SSH. The CI workflow at `.github/workflows/ci.yml` runs on **pushes to
-`main` and on pull requests** — it does NOT run on pushes to other
-branches alone, so feature work without an open PR gets no CI.
+SSH. There are three workflows:
+- `ci.yml` (legacy, Ubuntu, Python 3.12) runs `check_secret_scoping.py` then
+  pytest (`tests/` and `agent/tests/`) on **pushes to `main` and on pull
+  requests** — not on pushes to other branches alone, so feature work without
+  an open PR gets no CI.
+- `desktop.yml` (macOS, Node 24) runs `npm ci`, `npm run check`, `dld doctor`,
+  `check_prompts.py` and a gitleaks scan, for PRs and pushes to `main` that
+  touch `desktop/**`, `docs/rebuild/**` or `scripts/check_prompts.py`.
+- `release-agent.yml` runs on `agent-v*` tags (see "Agent binaries" below).
 
 ### 1. Branch + work
 
 ```bash
 git switch -c feat/<short-topic>   # or fix/<topic>, docs/<topic>
 # edit, add tests
-python -m pytest tests/ -q          # full suite (Windows: Python 3.13)
+python -m pytest -q                 # tests/ + agent/tests/ (pytest.ini)
 python scripts/check_secret_scoping.py   # lint required on prod paths
 ```
 
-Local Python is 3.13; CI uses 3.12. Failures that reproduce only in one
+CI uses Python 3.12; a 3.12 venv locally matches it (`python3.12 -m venv .venv`). Failures that reproduce only in one
 version are usually Flask-context timing or stdlib differences — note
 which when filing a follow-up.
 

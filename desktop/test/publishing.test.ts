@@ -448,7 +448,7 @@ it('waits for Wistia and Rock sync, then builds three sections and the parent', 
   const daily = find(queue, 'rock-daily')
   expect(daily).toMatchObject({
     state: 'scheduled',
-    title: 'Daily Life January 6, 2027',
+    title: 'Daily Life January 6',
     upstream: { title: 'app 270106' },
     link: 'app 270106',
   })

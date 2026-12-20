@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Series } from '../engine/config.js'
+import { type TemplateSets, texts } from '../engine/templates.js'
 
 export const platforms = [
   'YouTube Shorts',
@@ -29,6 +30,10 @@ export const daySchema = z.object({
   passage: field,
   scripture: field,
   credit: field,
+  transcript: field,
+  suggestions: z.array(z.string()).default([]),
+  // D6: an explicit approval of the exact title, with when and where it came from.
+  approved: z.object({ title: z.string(), at: z.iso.datetime(), source: z.string() }).optional(),
   emailFooter: field,
   footerOff: z.boolean().default(false),
   youtube: field,
@@ -58,8 +63,7 @@ export function preset(s: Series) {
     zone: s.timezone,
     mediaName: s.destinations.wistia.mediaName,
     folder: s.destinations.wistia.projectName,
-    footer: s.templates.youtube?.footer ?? '',
-    social: s.templates.vista?.footer ?? '',
+    templates: s.templates as TemplateSets,
     email: s.templates['rock-email']?.footer ?? "Here is today's Daily Life:",
   }
 }
@@ -112,12 +116,38 @@ export function limits(d: Day, p: Preset) {
     },
   ]
 }
+/** Drops an approval once the title no longer matches it (D6). */
+export function settle(d: Day): Day {
+  if (!d.approved || d.approved.title === d.title.trim()) return d
+  const { approved: _, ...rest } = d
+  return rest
+}
+export function approve(d: Day, at = new Date().toISOString()): Day {
+  const title = d.title.trim()
+  if (!title) throw Error('Write or pick a title first.')
+  const n = d.suggestions.indexOf(title)
+  return { ...d, approved: { title, at, source: n >= 0 ? `suggestion ${n + 1}` : 'edited' } }
+}
 export function outputs(d: Day, p: Preset) {
   const title = d.title.trim(),
     desc = d.description.trim(),
     caption = d.caption.trim() || desc
-  const named = `Daily Life ${dateLabel(d.date)}`
   const join = (...parts: string[]) => parts.filter(Boolean).join('\n\n')
+  // A broken series template shows up as a missing item instead of breaking the editor.
+  const problems: string[] = []
+  const text = (destination: string, footer?: string) => {
+    try {
+      return texts(p.templates, destination, d, footer)
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : 'Template error')
+      return {} as Record<string, string>
+    }
+  }
+  const yt = text('youtube'),
+    pod = text('spotify'),
+    social = text('vista'),
+    rock = text('rock-daily'),
+    mail = text('rock-email', d.footerOff ? '' : d.emailFooter.trim() || p.email)
   const make = (
     i: number,
     heading: string,
@@ -128,9 +158,12 @@ export function outputs(d: Day, p: Preset) {
   ) => {
     const name = platforms[i] as (typeof platforms)[number]
     const time = d.times[name]
-    const missing = Object.entries(required)
-      .filter(([, v]) => !v)
-      .map(([k]) => k)
+    const missing = [
+      ...problems,
+      ...Object.entries(required)
+        .filter(([, v]) => !v)
+        .map(([k]) => k),
+    ]
     for (const slot of files) {
       if (!d[slot] || d[slot].offline)
         missing.push(
@@ -162,8 +195,8 @@ export function outputs(d: Day, p: Preset) {
   return [
     make(
       0,
-      title,
-      join(desc, '#Shorts', p.footer),
+      yt.title ?? title,
+      yt.description ?? '',
       ['video'],
       {
         Title: title,
@@ -174,8 +207,8 @@ export function outputs(d: Day, p: Preset) {
     ),
     make(
       1,
-      title,
-      desc,
+      pod.title ?? title,
+      pod.description ?? '',
       ['video'],
       { Title: title, Description: desc },
       'Schedule a video episode',
@@ -191,18 +224,18 @@ export function outputs(d: Day, p: Preset) {
     make(
       3,
       'Instagram & Facebook',
-      join(caption, p.social),
+      social.caption ?? '',
       ['video'],
       { Caption: caption },
       'Schedule one post for both profiles',
     ),
     make(
       4,
-      named,
+      rock.parentTitle ?? '',
       join(
-        `Reflection\n${d.prayer}`,
-        `Vista · ${d.passage}\n${d.scripture}\nPhoto: ${d.credit}`,
-        `Spotlight · ${title}\n${d.wistia || 'Waiting on the Wistia video name'}`,
+        `Reflection · ${rock.reflectionTitle}\n${rock.reflectionContent}`,
+        `Vista · ${rock.vistaTitle}\n${rock.vistaContent}\nPhoto: ${d.credit.trim()}`,
+        `Spotlight · ${rock.spotlightTitle}\n${d.wistia.trim() || 'Waiting on the Wistia video name'}`,
       ),
       ['photo'],
       {
@@ -217,8 +250,8 @@ export function outputs(d: Day, p: Preset) {
     ),
     make(
       5,
-      named,
-      join(desc, d.footerOff ? '' : d.emailFooter.trim() || p.email),
+      mail.title ?? '',
+      mail.message ?? '',
       ['thumbnail'],
       { Description: desc, 'YouTube link': youtubeLink(d.youtube.trim()) },
       `Save as a Rock draft · SMS mirrors the email · YouTube: ${d.youtube || 'waiting on the Short'}`,

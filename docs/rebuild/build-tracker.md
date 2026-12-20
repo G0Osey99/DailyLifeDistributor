@@ -10,7 +10,7 @@ One row per step of `docs/rebuild/build-guide.md`. Each session fills in its own
 | 1.2 | Series config, store, task states, secrets | done (Your check passed 2026-10-14) | [#118](https://github.com/G0Osey99/DailyLifeDistributor/pull/118) | [step-1.2](build-log/step-1.2.md) |
 | 1.3 | Manual day editor, media, previews and handoff | implemented locally, awaiting staff review | | [step-1.3](build-log/step-1.3.md) |
 | 1.4 | Shared queue, Publishing and Connections | implemented locally, simulation only | | [step-1.4](build-log/step-1.4.md) |
-| 1.5 | Titles and text templates | not started | | |
+| 1.5 | Titles and text templates | Implemented; live Claude call waits on M6 | | [step-1.5](build-log/step-1.5.md) |
 | 1.6 | YouTube and Wistia connectors | Both simulations implemented, real connectors deferred | | [YouTube](build-log/step-1.4.md) · [Wistia](build-log/step-1.6.md) |
 | 1.7 | Vista Social connector | Simulation implemented, real connector waits on M3 | | [step-1.7](build-log/step-1.7.md) |
 | 1.8 | Rock REST client and Rock Email / SMS | Simulation implemented, real client waits on M1/M2 | | [step-1.8](build-log/step-1.8.md) |

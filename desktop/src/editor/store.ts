@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { type Db, getSetting, setSetting, upsertDay } from '../engine/db/index.js'
-import { type Asset, type Day, daySchema, type Output, type Slot, slots } from './day.js'
+import { type Asset, type Day, daySchema, type Output, type Slot, settle, slots } from './day.js'
 
 type Grant = { path: string; slot: Slot; size: number; mtime: number }
 export const extensions = {
@@ -53,7 +53,7 @@ export function loadDays(db: Db, series: string) {
   return days
 }
 export function saveDay(db: Db, series: string, day: Day) {
-  const data = daySchema.parse(day)
+  const data = settle(daySchema.parse(day))
   const row = upsertDay(db, series, data.date)
   db.run(
     'UPDATE days SET manual=?, updated_at=? WHERE id=?',

@@ -9,6 +9,7 @@ import { open, saveSeries, setSetting } from '../src/engine/db/index.js'
 import type { SimulationQueue } from '../src/engine/publishing/queue.js'
 import { publishing } from '../src/engine/publishing/service.js'
 import { samplePlan } from '../src/engine/publishing/video.js'
+import { vistaPlan } from '../src/engine/publishing/vista.js'
 import { wistiaPlan } from '../src/engine/publishing/wistia.js'
 import {
   acknowledged,
@@ -249,4 +250,111 @@ it('uses the planner name template without requiring a Shorts title, time or sho
   expect(item.title).toBe('Message 270204')
   expect(JSON.stringify(item)).not.toContain('realproject')
   expect(() => wistiaPlan(custom, day, { ...file, width: 1920 })).toThrow(/vertical/)
+})
+
+const socialSample = { type: 'sample', destination: 'vista', scenario: 'normal' }
+function posts(log: string[]) {
+  return log.filter((line) => line.startsWith('POST /v2/posts/save'))
+}
+it('schedules one offline post for Facebook and Instagram at the series time', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('external call'))
+  const { queue, command } = fixture()
+  await expect(command(socialSample)).rejects.toThrow(/Connect/)
+  await command({ type: 'connection', destination: 'vista', enabled: true })
+  await command(socialSample)
+  finish(queue)
+  const done = first(queue)
+  expect(done).toMatchObject({
+    state: 'scheduled',
+    title: 'Instagram & Facebook',
+    publishAt: '2027-01-06T12:00:00Z',
+    request: {
+      path: '/v2/posts/save',
+      body: {
+        profiles: [
+          { network: 'facebook', id: 'sim-vista-facebook' },
+          { network: 'instagram', id: 'sim-vista-instagram' },
+        ],
+        message: expect.stringMatching(/quiet minute[\s\S]*Share this daily devotional/),
+        media: [{ type: 'video', file: 'sample.mp4' }],
+        timezone: 'America/New_York',
+      },
+    },
+  })
+  expect(done.profiles?.map((p) => p.state)).toEqual(['scheduled', 'scheduled'])
+  expect(posts(done.log)).toHaveLength(1)
+  expect(JSON.stringify(done.request)).not.toMatch(/api.key/i)
+  expect(queue.board().connections.youtube?.used).toBe(0)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('retries only the failed profile without uploading the video again', async () => {
+  const { queue, command, db } = fixture()
+  queue.connect('vista', true)
+  await command({ ...socialSample, scenario: 'profile' })
+  finish(queue)
+  const failed = first(queue)
+  expect(failed.state).toBe('failed')
+  expect(failed.message).toMatch(/Instagram.*only the missing one/)
+  expect(failed.profiles?.map((p) => [p.network, p.state])).toEqual([
+    ['facebook', 'scheduled'],
+    ['instagram', 'failed'],
+  ])
+  const facebook = failed.profiles?.[0]?.post
+  const resumed = publishing(db, series).queue
+  resumed.control(failed.id, 'retry')
+  finish(resumed)
+  const done = first(resumed)
+  expect(done.state).toBe('scheduled')
+  expect(done.profiles?.[0]?.post).toBe(facebook)
+  expect(posts(done.log)).toEqual([
+    'POST /v2/posts/save · facebook + instagram · facebook scheduled, instagram failed',
+    'POST /v2/posts/save · instagram · instagram scheduled',
+  ])
+  expect(done.log.filter((line) => line.startsWith('POST media'))).toHaveLength(1)
+})
+it('recovers Vista outages and expired logins without touching other destinations', async () => {
+  const { queue, command } = fixture()
+  queue.connect('vista', true)
+  await command({ ...socialSample, scenario: 'unavailable' })
+  finish(queue)
+  const outage = first(queue)
+  expect(outage).toMatchObject({ state: 'failed', retries: 3 })
+  queue.control(outage.id, 'retry')
+  finish(queue)
+  expect(first(queue).state).toBe('scheduled')
+  expect(first(queue).log.filter((line) => line.startsWith('POST media'))).toHaveLength(1)
+  await command({ ...socialSample, scenario: 'expired' })
+  queue.enqueue([plan], 'normal')
+  finish(queue)
+  expect(queue.connected('vista')).toBe(false)
+  expect(queue.connected('youtube')).toBe(true)
+  await command({ ...socialSample, scenario: 'interrupted' }).catch(() => {})
+  expect(queue.board().jobs.find((j) => j.destination === 'youtube')?.state).toBe('scheduled')
+})
+it('offers the failed-profile rehearsal only for Vista Social', async () => {
+  const { command, queue } = fixture()
+  await expect(command({ type: 'sample', scenario: 'profile' })).rejects.toThrow(/does not apply/)
+  queue.connect('wistia', true)
+  await expect(command({ ...folderSample, scenario: 'profile' })).rejects.toThrow(/does not apply/)
+  expect(queue.board().jobs).toHaveLength(0)
+})
+it('checks the caption, time, video and disabled state before planning a post', () => {
+  const day = {
+    ...blank('2027-02-04', preset(series)),
+    description: 'Today',
+    video: { ...plan.file, offline: false },
+  }
+  expect(vistaPlan(series, day, plan.file).request.body).toMatchObject({
+    publish_at: '2027-02-04T12:00:00Z',
+  })
+  expect(() => vistaPlan(series, { ...day, description: '' }, plan.file)).toThrow(/Caption/)
+  expect(() => vistaPlan(series, { ...day, times: {} }, plan.file)).toThrow(/Publish time/)
+  expect(() => vistaPlan(series, { ...day, caption: 'a'.repeat(2200) }, plan.file)).toThrow(/2,200/)
+  expect(() => vistaPlan(series, day, { ...plan.file, width: 1920 })).toThrow(/vertical/)
+  const off = structuredClone(series)
+  off.destinations.vista.enabled = false
+  off.destinations.vista.profiles = [{ network: 'facebook', id: 'real-id' }]
+  expect(() => vistaPlan(off, day, plan.file)).toThrow(/disabled/)
+  off.destinations.vista.enabled = true
+  expect(JSON.stringify(vistaPlan(off, day, plan.file))).not.toContain('real-id')
 })

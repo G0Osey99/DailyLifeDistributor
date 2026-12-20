@@ -23,7 +23,7 @@ import {
   type Job,
   outputIndex,
   type Scenario,
-  scenarios,
+  scenariosFor,
 } from '../engine/publishing/types.js'
 import { PlatformIcon } from './art.js'
 import { type Day, dateLabel, outputs, type Preset, platforms, shift, week } from './day.js'
@@ -56,6 +56,7 @@ const scenariosLabel = {
   interrupted: 'Dropped connection',
   unavailable: 'Service outage',
   expired: 'Expired login',
+  profile: 'One profile fails',
 }
 // The engine keeps short checkpoint names; people see what is happening instead.
 const phaseLabel: Record<string, string> = {
@@ -63,6 +64,17 @@ const phaseLabel: Record<string, string> = {
   Recovering: 'Reconnecting',
   'Encoding queued': 'Waiting to encode',
   Verifying: 'Checking schedule',
+  Posting: 'Creating post',
+}
+const blurb: Record<Destination, string> = {
+  youtube: 'Try uploads, scheduling and dropped connections. No Google account needed.',
+  wistia: 'Try folder uploads and encoding checks. Rock sync stays manual.',
+  vista: 'Try one scheduled post to Facebook and Instagram, including a failed profile.',
+}
+const requestName: Record<Destination, string> = {
+  youtube: 'YouTube',
+  wistia: 'Wistia',
+  vista: 'Vista Social',
 }
 type Props = {
   date: string
@@ -106,7 +118,6 @@ function Connections({
       <div className="channels">
         {destinations.map((destination) => {
           const connected = board.connections[destination]?.connected
-          const isWistia = destination === 'wistia'
           const index = outputIndex[destination]
           return (
             <div className="channel" key={destination}>
@@ -117,11 +128,7 @@ function Connections({
                 <div>
                   <h3>{platforms[index]}</h3>
                   <p>
-                    {connected
-                      ? 'Practice channel connected · Local only'
-                      : isWistia
-                        ? 'Try folder uploads and encoding checks. Rock sync stays manual.'
-                        : 'Try uploads, scheduling and dropped connections. No Google account needed.'}
+                    {connected ? 'Practice channel connected · Local only' : blurb[destination]}
                   </p>
                 </div>
                 <span className="status" data-state={connected ? 'ready' : 'empty'}>
@@ -162,8 +169,7 @@ function Connections({
       <div className="handoffs">
         {platforms.map(
           (name, i) =>
-            i !== outputIndex.youtube &&
-            i !== outputIndex.wistia && (
+            !Object.values(outputIndex).includes(i as never) && (
               <button type="button" className="row handoffRow" key={name} onClick={handoff}>
                 <span className="platformTile">
                   <PlatformIcon index={i} />
@@ -260,12 +266,31 @@ function JobRow({
           <p role="alert">This time had already passed when the run started. Practice only.</p>
         )}
         {job.publishAt && <p>Publishes {instant(job.publishAt, zone)}</p>}
+        {job.profiles && (
+          <ul className="profiles">
+            {job.profiles.map((p) => (
+              <li key={p.network} data-state={p.state}>
+                {p.network === 'instagram'
+                  ? 'Instagram'
+                  : p.network === 'facebook'
+                    ? 'Facebook'
+                    : p.network}{' '}
+                ·{' '}
+                {p.state === 'scheduled'
+                  ? 'Scheduled'
+                  : p.state === 'failed'
+                    ? 'Failed'
+                    : 'Waiting'}
+              </li>
+            ))}
+          </ul>
+        )}
         {job.result && <p>Practice ID · {job.result}</p>}
         <h3>Practice log</h3>
         <pre>{job.log.join('\n')}</pre>
         <details className="developer">
           <summary>Developer details</summary>
-          <h3>{job.destination === 'wistia' ? 'Wistia' : 'YouTube'} request preview</h3>
+          <h3>{requestName[job.destination]} request preview</h3>
           <pre>{JSON.stringify(job.request, null, 2)}</pre>
         </details>
       </details>
@@ -321,12 +346,14 @@ export function Publishing({
   function change(target: Destination) {
     if (target !== destination) {
       choose(target)
+      if (!scenariosFor(target).includes(scenario)) pick('normal')
       select([])
       setError('')
     }
   }
   const connection = board.connections[destination]
   const isWistia = destination === 'wistia'
+  const isVista = destination === 'vista'
   const index = outputIndex[destination]
   const dates = week(anchor)
   const order = { running: 0, queued: 1, failed: 2, scheduled: 3, processed: 3, cancelled: 4 }
@@ -513,7 +540,7 @@ export function Publishing({
               ))}
             </div>
             <p className="note">
-              Spotify, Vista Social and the two Rock destinations go out through Staff handoff.
+              Spotify and the two Rock destinations go out through Staff handoff.
             </p>
             {!connection?.connected && (
               <div className="offline row">
@@ -538,14 +565,20 @@ export function Publishing({
                   <PlatformIcon index={index} />
                 </span>
                 <div>
-                  <h2>{isWistia ? settings.folder : 'YouTube Shorts'}</h2>
+                  <h2>
+                    {isWistia
+                      ? settings.folder
+                      : isVista
+                        ? 'Instagram & Facebook'
+                        : 'YouTube Shorts'}
+                  </h2>
                   <p>
                     {selected.length
                       ? `${selected.length} selected · ${isWistia ? 'Wistia' : zoneName(settings.zone)}`
                       : 'Select dates in the sidebar to run them.'}
                   </p>
                 </div>
-                {!isWistia && connection && (
+                {!!connection?.limit && (
                   <small
                     className="usage"
                     title="The practice upload limit resets at midnight Pacific time"
@@ -571,7 +604,7 @@ export function Publishing({
                         value={scenario}
                         onChange={(e) => pick(e.target.value as Scenario)}
                       >
-                        {scenarios.map((s) => (
+                        {scenariosFor(destination).map((s) => (
                           <option value={s} key={s}>
                             {scenariosLabel[s]}
                           </option>
@@ -603,7 +636,9 @@ export function Publishing({
                   ? 'Cancel or retry the current sample before starting another.'
                   : isWistia
                     ? 'Processed videos stay local. Confirm Rock sync separately in Planner.'
-                    : 'Runs use saved copies of your dates. Later edits won’t change queued items.'}
+                    : isVista
+                      ? 'One post covers both profiles. Retry sends only a profile that failed.'
+                      : 'Runs use saved copies of your dates. Later edits won’t change queued items.'}
               </small>
             </div>
             <div className="filters row">

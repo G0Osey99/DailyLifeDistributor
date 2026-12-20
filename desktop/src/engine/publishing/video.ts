@@ -50,6 +50,7 @@ export function samplePlan(series: Series, now: Date, build: Builder) {
   day.description = 'Take a quiet minute before you start the day.'
   day.tags = 'reflection, daily practice'
   day.times['YouTube Shorts'] = '14:00'
+  day.times['Vista Social'] ??= '07:00'
   day.video = { id: 'sample', size: 24 * 1024 ** 2, name: 'sample.mp4', offline: false }
   return build(series, day, { ...day.video, width: 1080, height: 1920, seconds: 42 }, true)
 }

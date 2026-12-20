@@ -12,7 +12,7 @@ One row per step of `docs/rebuild/build-guide.md`. Each session fills in its own
 | 1.4 | Shared queue, Publishing and Connections | implemented locally, simulation only | | [step-1.4](build-log/step-1.4.md) |
 | 1.5 | Titles and text templates | not started | | |
 | 1.6 | YouTube and Wistia connectors | Both simulations implemented, real connectors deferred | | [YouTube](build-log/step-1.4.md) · [Wistia](build-log/step-1.6.md) |
-| 1.7 | Vista Social connector | not started | | |
+| 1.7 | Vista Social connector | Simulation implemented, real connector waits on M3 | | [step-1.7](build-log/step-1.7.md) |
 | 1.8 | Rock REST client and Rock Email / SMS | not started | | |
 | 1.9 | Rock Daily Experience and stock photos | not started | | |
 | 1.10 | Gate 1: one real day shipped as drafts | not started | | |

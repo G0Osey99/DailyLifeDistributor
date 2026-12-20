@@ -201,11 +201,13 @@ export const SeriesSchema = z.strictObject({
     videoExtensions: z.array(Extension).min(1),
     thumbnailExtensions: z.array(Extension).min(1),
   }),
-  sheet: z.strictObject({
-    path: todo(Path.regex(/\.xlsx$/i, { error: 'expected an .xlsx file' }), 'an .xlsx path'),
-    sheetName: todo(z.string().min(1), 'a sheet name'),
-    columns: SheetColumns,
-  }),
+  sheet: z
+    .strictObject({
+      path: todo(Path.regex(/\.xlsx$/i, { error: 'expected an .xlsx file' }), 'an .xlsx path'),
+      sheetName: todo(z.string().min(1), 'a sheet name'),
+      columns: SheetColumns,
+    })
+    .optional(),
   titles: z.strictObject({
     model: z.string().min(1),
     count: z.int().min(1).max(10),

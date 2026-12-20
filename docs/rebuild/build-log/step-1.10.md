@@ -21,7 +21,7 @@ The real Gate 1 needs access we don't have yet (M1–M6, M10). This step rehears
 - **Ship lives in Publishing, not a `dld ship` command.** Days are entered in the editor (roadmap), so the rehearsal runs where they are. The CLI flow in the guide waits for the engine process (step 2.1).
 - **Disconnected means skipped.** A destination you haven't connected doesn't block the others or count as a failure.
 - **Origin is per ship:** Queued now, Already there, Retried or Skipped. Real connectors will add "found remotely" when a create turns out to exist already (Rock's reconcile already logs this in practice).
-- **Approval isn't checked yet.** It joins the gate with the live connectors (step 1.5's decision).
+- **Ship to all needs an approved title** for YouTube (guide D6), added in the [audit pass](audit-1.5-1.10.md). The practice **Run selected** button still doesn't check it.
 
 ## Not verified
 

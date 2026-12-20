@@ -1134,7 +1134,7 @@ function Studio({ initial }: { initial: Data }) {
                       {titleCount?.used ?? 0}/{titleLimit}
                     </small>,
                   )}
-                  <Titles day={day} change={change} fail={fail} />
+                  <Titles key={date} day={day} change={change} fail={fail} />
                   {field(
                     'description',
                     'Description',

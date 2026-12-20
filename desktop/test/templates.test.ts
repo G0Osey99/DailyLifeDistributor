@@ -1,8 +1,18 @@
+import Anthropic from '@anthropic-ai/sdk'
 import { expect, it, vi } from 'vitest'
 import example from '../examples/daily-life.series.json' with { type: 'json' }
-import { approve, blank, type Day, outputs, preset, settle } from '../src/editor/day.js'
+import {
+  approve,
+  blank,
+  chars,
+  type Day,
+  limits,
+  outputs,
+  preset,
+  settle,
+} from '../src/editor/day.js'
 import { parseSeries } from '../src/engine/config.js'
-import { open } from '../src/engine/db/index.js'
+import { getSetting, open, setSetting } from '../src/engine/db/index.js'
 import { rockDailyPlan, rockEmailPlan } from '../src/engine/publishing/rock.js'
 import {
   defaultTemplates,
@@ -15,7 +25,13 @@ import {
   texts,
   withFooter,
 } from '../src/engine/templates.js'
-import { excerpt, suggestTitles, type TitleClient, titlePrompt } from '../src/engine/titles.js'
+import {
+  cacheLimit,
+  excerpt,
+  suggestTitles,
+  type TitleClient,
+  titlePrompt,
+} from '../src/engine/titles.js'
 
 const series = parseSeries(example)
 const settings = preset(series)
@@ -85,6 +101,15 @@ it('renders fields and names the template and field it is missing', () => {
     "Template rock-daily.parentTitle uses {{nope}}, which doesn't exist.",
   )
 })
+it('never renders an Object.prototype member as a field', () => {
+  for (const key of ['toString', 'constructor', 'hasOwnProperty', 'valueOf']) {
+    expect(() => render(`{{${key}}}`, { title: 'x' }, 'youtube.title')).toThrow(
+      `Template youtube.title uses {{${key}}}, which doesn't exist.`,
+    )
+  }
+  const broken = { ...settings, templates: { youtube: { title: '{{constructor}}' } } }
+  expect(outputs(day(), broken)[0]?.missing[0]).toContain('{{constructor}}')
+})
 it('ships the defaults in the example series, so both give the same text', () => {
   const d = day()
   for (const destination of Object.keys(defaultTemplates)) {
@@ -135,8 +160,8 @@ it('sends the rendered Rock text in the simulated requests', () => {
     name: 'p.jpg',
     size: 10,
     type: 'image/jpeg',
-    width: 0,
-    height: 0,
+    width: 1600,
+    height: 900,
     seconds: 0,
   }
   const body = rockDailyPlan(series, day({ wistia: 'app 261225' }), file).request.body as {
@@ -187,10 +212,10 @@ it('cuts the transcript like the legacy app but keeps the prompt rules', () => {
 function fakeClient(reply: Partial<{ titles: string[]; stop: string }>) {
   const parse = vi.fn(async (_: unknown) => ({
     stop_reason: reply.stop ?? 'end_turn',
-    parsed_output: reply.titles ? { titles: reply.titles } : null,
+    content: reply.titles ? [{ type: 'text', text: JSON.stringify({ titles: reply.titles }) }] : [],
     usage: { input_tokens: 10, output_tokens: 5 },
   }))
-  const client = { beta: { messages: { parse } } } as unknown as TitleClient
+  const client = { beta: { messages: { create: parse } } } as unknown as TitleClient
   return { parse, client: async () => client }
 }
 it('suggests titles once per transcript and caches by the full text', async () => {
@@ -221,4 +246,162 @@ it('explains a missing transcript, a refusal and empty output', async () => {
     'No usable titles',
   )
   db.close()
+})
+
+// The real SDK over a canned fetch, so its parsing and errors run as they do against the API.
+function apiClient(replies: Array<{ status?: number; body: unknown }>) {
+  const requests: Array<{ body: Record<string, unknown>; beta: string }> = []
+  const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    requests.push({
+      body: JSON.parse(String(init?.body)),
+      beta: new Headers(init?.headers).get('anthropic-beta') ?? '',
+    })
+    const reply = replies[Math.min(requests.length, replies.length) - 1] ?? { body: {} }
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status ?? 200,
+      headers: { 'content-type': 'application/json', 'request-id': 'req_test' },
+    })
+  })
+  const client = new Anthropic({ apiKey: 'sk-test', fetch, maxRetries: 0 })
+  return { fetch, requests, client: async () => client }
+}
+const message = (text: string, stop = 'end_turn') => ({
+  body: {
+    id: 'msg_test',
+    type: 'message',
+    role: 'assistant',
+    model: series.titles.model,
+    content: [
+      { type: 'thinking', thinking: 'Ideas…', signature: 'sig' },
+      { type: 'text', text },
+    ],
+    stop_reason: stop,
+    stop_sequence: null,
+    usage: { input_tokens: 120, output_tokens: 40 },
+  },
+})
+
+it('gets titles from the real SDK and asks for structured output', async () => {
+  const db = open(':memory:', { migrate: true })
+  const api = apiClient([message(JSON.stringify({ titles: ['Peace?', 'Rest...'] }))])
+  const got = await suggestTitles(db, series, 'A transcript', api.client)
+  expect(got.titles).toEqual(['Peace?', 'Rest...'])
+  expect(got.usage).toEqual({ input: 120, output: 40 })
+  const sent = api.requests[0]
+  expect(sent?.body.max_tokens).toBe(8000)
+  expect(sent?.body.fallbacks).toBe('default')
+  expect(sent?.body.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } })
+  expect(sent?.beta).toContain('server-side-fallback-2026-07-01')
+  expect(sent?.beta).toContain('structured-outputs-2025-12-15')
+  db.close()
+})
+it('reports a cut-off or refused reply plainly, even with broken JSON', async () => {
+  const db = open(':memory:', { migrate: true })
+  const cut = apiClient([message('{"titles": ["Peace?", "Res', 'max_tokens')])
+  await expect(suggestTitles(db, series, 'a', cut.client)).rejects.toThrow(
+    'The title suggestions were cut off. Try again.',
+  )
+  const refused = apiClient([message('{"tit', 'refusal')])
+  await expect(suggestTitles(db, series, 'b', refused.client)).rejects.toThrow(
+    'Claude declined to suggest titles for this transcript.',
+  )
+  const garbled = apiClient([message('not json')])
+  await expect(suggestTitles(db, series, 'c', garbled.client)).rejects.toThrow('No usable titles')
+  db.close()
+})
+it('turns API errors into plain messages', async () => {
+  const db = open(':memory:', { migrate: true })
+  const error = (status: number, type: string, msg: string) => ({
+    status,
+    body: { type: 'error', error: { type, message: msg } },
+  })
+  const cases: Array<[ReturnType<typeof error>, string]> = [
+    [
+      error(401, 'authentication_error', 'invalid x-api-key'),
+      'Claude rejected the key. Run: dld secrets set anthropic.api_key',
+    ],
+    [
+      error(404, 'not_found_error', 'model: nope'),
+      `Claude doesn't know the model ${series.titles.model}. Check titles.model in the series.`,
+    ],
+    [error(400, 'invalid_request_error', 'model: unknown model'), "Claude doesn't know the model"],
+    [error(429, 'rate_limit_error', 'slow down'), 'Claude is busy. Try again in a minute.'],
+    [error(529, 'overloaded_error', 'Overloaded'), 'Claude is having trouble right now.'],
+  ]
+  for (const [reply, expected] of cases) {
+    await expect(suggestTitles(db, series, 'x', apiClient([reply]).client)).rejects.toThrow(
+      expected,
+    )
+  }
+  const offline = new Anthropic({
+    apiKey: 'sk-test',
+    maxRetries: 0,
+    fetch: async () => {
+      throw new TypeError('fetch failed')
+    },
+  })
+  await expect(suggestTitles(db, series, 'x', async () => offline)).rejects.toThrow(
+    "Couldn't reach Claude.",
+  )
+  db.close()
+})
+it('misses the cache when the transcript changes past what the prompt shows', async () => {
+  const db = open(':memory:', { migrate: true })
+  const api = apiClient([message(JSON.stringify({ titles: ['One?'] }))])
+  const head = 'word '.repeat(450)
+  const a = `${head}the end`
+  const b = `${head}another end`
+  // Same prompt text: the change is past character 2000.
+  expect(titlePrompt(a, 3)).toBe(titlePrompt(b, 3))
+  expect((await suggestTitles(db, series, a, api.client)).cached).toBe(false)
+  expect((await suggestTitles(db, series, a, api.client)).cached).toBe(true)
+  expect((await suggestTitles(db, series, b, api.client)).cached).toBe(false)
+  expect(api.fetch).toHaveBeenCalledTimes(2)
+  db.close()
+})
+it('keeps only the newest cached suggestion sets', async () => {
+  const db = open(':memory:', { migrate: true })
+  for (let i = 0; i < cacheLimit + 5; i++) setSetting(db, `titles.cache.old${i}`, { titles: ['x'] })
+  db.run(
+    "UPDATE settings SET updated_at = '2000-01-01T00:00:00.000Z' WHERE key LIKE 'titles.cache.%'",
+  )
+  setSetting(db, 'other', 1)
+  const api = apiClient([message(JSON.stringify({ titles: ['New?'] }))])
+  await suggestTitles(db, series, 'Fresh transcript', api.client)
+  const count = db.one<{ n: number }>(
+    "SELECT count(*) AS n FROM settings WHERE key LIKE 'titles.cache.%'",
+  )?.n
+  expect(count).toBe(cacheLimit)
+  expect((await suggestTitles(db, series, 'Fresh transcript', api.client)).cached).toBe(true)
+  expect(getSetting(db, 'other')).toBe(1)
+  db.close()
+})
+
+it('checks the YouTube limit on the rendered title and flags text that renders empty', () => {
+  const title = 'T'.repeat(95)
+  const branded = {
+    ...settings,
+    templates: { ...settings.templates, youtube: { title: '{{title}} | Daily Life' } },
+  }
+  const [youtube] = outputs(day({ title }), branded)
+  expect(youtube?.heading).toBe(`${title} | Daily Life`)
+  expect(youtube?.missing).toContain('YouTube title under 100 characters')
+  expect(limits(day({ title }), branded)[0]?.used).toBe(108)
+  expect(outputs(day({ title }), settings)[0]?.missing).not.toContain(
+    'YouTube title under 100 characters',
+  )
+  const empty = {
+    ...settings,
+    templates: { ...settings.templates, youtube: { title: '{{credit}}', description: ' ' } },
+  }
+  const missing = outputs(day({ credit: '' }), empty)[0]?.missing
+  expect(missing).toContain('YouTube Shorts title is empty')
+  expect(missing).toContain('YouTube Shorts text is empty')
+})
+it('counts the Instagram caption in code points, like the Vista check', () => {
+  expect(chars('🙏🏽 Amen')).toBe(7)
+  const caption = '🙏'.repeat(10)
+  const used = limits(day({ caption, description: caption }), settings)[1]?.used
+  expect(used).toBe(chars(outputs(day({ caption }), settings)[3]?.body ?? ''))
+  expect(used).toBeLessThan((outputs(day({ caption }), settings)[3]?.body ?? '').length)
 })

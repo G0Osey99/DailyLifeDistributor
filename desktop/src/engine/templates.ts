@@ -105,8 +105,10 @@ export function fields(day: TextDay, footer: string): Record<string, string> {
 /** Replaces {{field}}; a field that doesn't exist is an error naming the template and field. */
 export function render(template: string, values: Record<string, string>, name: string) {
   return template.replace(/\{\{\s*([A-Za-z]\w*)\s*\}\}/g, (_, key: string) => {
-    const value = values[key]
-    if (value === undefined) throw Error(`Template ${name} uses {{${key}}}, which doesn't exist.`)
+    // Own fields only, so {{toString}} or {{constructor}} can't reach Object.prototype.
+    const value = Object.hasOwn(values, key) ? values[key] : undefined
+    if (typeof value !== 'string')
+      throw Error(`Template ${name} uses {{${key}}}, which doesn't exist.`)
     return value
   })
 }

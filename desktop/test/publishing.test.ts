@@ -295,7 +295,7 @@ it('retries only the failed profile without uploading the video again', async ()
   finish(queue)
   const failed = first(queue)
   expect(failed.state).toBe('failed')
-  expect(failed.message).toMatch(/Instagram.*only the missing one/)
+  expect(failed.message).toMatch(/Instagram.*Facebook is scheduled.*only the missing profile/)
   expect(failed.profiles?.map((p) => [p.network, p.state])).toEqual([
     ['facebook', 'scheduled'],
     ['instagram', 'failed'],
@@ -519,7 +519,7 @@ it('checks Rock content and uses Planner values without waiting', async () => {
     scripture: 'The Lord is my shepherd.',
     credit: 'Photo by someone',
   }
-  const image = { ...plan.file, width: 0, height: 0, seconds: 0, name: 'image.jpg' }
+  const image = { ...plan.file, width: 1600, height: 900, seconds: 0, name: 'image.jpg' }
   expect(() => rockEmailPlan(series, day, image)).toThrow(/Email thumbnail/)
   const withImages = {
     ...day,
@@ -529,7 +529,8 @@ it('checks Rock content and uses Planner values without waiting', async () => {
   const email = rockEmailPlan(series, withImages, image)
   expect(email.needs).toBeUndefined()
   expect(email.request.body).toMatchObject({
-    AttributeValues: { YouTubeLink: 'https://www.youtube.com/shorts/abcdefghijk' },
+    // A typed /shorts/ link goes to Rock as the plain watch link.
+    AttributeValues: { YouTubeLink: 'https://www.youtube.com/watch?v=abcdefghijk' },
   })
   expect(() => rockEmailPlan(series, { ...withImages, youtube: '' }, image)).toThrow(
     /YouTube link. Add it in Planner/,

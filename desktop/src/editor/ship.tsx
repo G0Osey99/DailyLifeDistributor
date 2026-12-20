@@ -81,10 +81,12 @@ export function ShipDay({
       </div>
       <small>
         Runs every connected destination for this date. Work already queued or done is found, not
-        repeated; a failed run is retried. Shipping again never posts twice.
+        repeated; a failed run is retried, or replaced if the entry changed and nothing went out.
+        YouTube needs an approved title. Shipping again never posts twice.
       </small>
       {date && (
         <table>
+          <caption className="sr">Ship results for {date}</caption>
           <thead>
             <tr>
               <th>Destination</th>
@@ -106,7 +108,7 @@ export function ShipDay({
                   </span>
                 </td>
                 <td>{stateLabel[r.state]}</td>
-                <td title={r.link}>{r.link || '—'}</td>
+                <td title={r.result}>{r.result || '—'}</td>
                 <td title={r.reason}>
                   <span>{r.origin ? originLabel[r.origin] : '—'}</span>
                   {r.reason && <small>{r.reason}</small>}

@@ -8,6 +8,13 @@ export const outputIndex = {
   'rock-daily': 4,
   'rock-email': 5,
 } as const
+export const labels: Record<Destination, string> = {
+  youtube: 'YouTube',
+  wistia: 'Wistia',
+  vista: 'Vista Social',
+  'rock-daily': 'Daily Experience',
+  'rock-email': 'Rock Email',
+}
 // Only two dependencies control the queue (roadmap): YouTube supplies Email's link and Wistia
 // supplies Spotlight's media. A value typed in Planner removes the dependency.
 export const dependencies: Partial<
@@ -53,6 +60,8 @@ export type Plan = {
   schedule: string
   publishAt?: string
   needs?: Destination
+  /** How long to wait for the upstream result or a remote sync (series waits). */
+  wait?: { pollS: number; capS: number }
   file: {
     id: string
     name: string
@@ -73,6 +82,8 @@ export type Profile = { network: string; id: string }
 export type ProfileResult = Profile & {
   state: 'pending' | 'scheduled' | 'failed'
   post?: string
+  /** The publish time the destination reported back. */
+  at?: string
   error?: string
 }
 export type Checkpoint = {
@@ -95,6 +106,12 @@ export type Checkpoint = {
   items?: { name: string; id: string }[]
   /** When the job reached scheduled, processed or failed. */
   finished?: string
+  /** When a manual retry queued it again. */
+  requeued?: string
+  /** When it started waiting for its upstream result. */
+  waitingSince?: string
+  /** Automatic retries over the job's life; `retries` resets on a manual retry. */
+  recovered?: number
 }
 export type Job = Plan &
   Checkpoint & {
@@ -118,6 +135,16 @@ export interface SimulationConnector {
   dailyStarts?: { zone: string; limit: number }
   /** Returning 'waiting' marks a poll that found nothing new; it holds no transfer slot. */
   advance: (job: Job) => unknown
+  /** True while the job only polls, so it may advance even when both transfer slots are busy. */
+  polling?: (job: Job) => boolean
 }
+
+/** True once anything exists at the destination: a post, item, upload or result. */
+export function reached(job: Job) {
+  return !!(job.result || job.media || job.items?.length || job.profiles?.some((p) => p.post))
+}
+/** "7200" seconds → "2 h"; "300" → "5 min". */
+export const span = (s: number) =>
+  s >= 3600 && s % 3600 === 0 ? `${s / 3600} h` : `${Math.max(1, Math.round(s / 60))} min`
 
 export class SimulatedAuthError extends Error {}

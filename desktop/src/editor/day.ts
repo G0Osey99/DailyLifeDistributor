@@ -103,12 +103,15 @@ export function youtubeLink(url: string) {
 }
 export const titleLimit = 100
 export const smsLimit = 160
+/** Characters as Instagram counts them: code points, so an emoji is one (as vista.ts checks). */
+export const chars = (s: string) => [...s].length
 export function limits(d: Day, p: Preset) {
   const list = outputs(d, p)
   const link = d.youtube.trim()
   return [
-    { label: 'YouTube title', used: d.title.trim().length, max: titleLimit },
-    { label: 'Instagram caption', used: list[3]?.body.length ?? 0, max: 2200 },
+    // The title YouTube gets is the rendered heading, template text included.
+    { label: 'YouTube title', used: list[0]?.heading.length ?? 0, max: titleLimit },
+    { label: 'Instagram caption', used: chars(list[3]?.body ?? ''), max: 2200 },
     {
       label: 'SMS',
       used: (list[5]?.sms.length ?? 0) + (link ? link.length + 2 : 0),
@@ -161,12 +164,15 @@ export function outputs(d: Day, p: Preset) {
     const name = platforms[i] as (typeof platforms)[number]
     const time = d.times[name]
     const broken = template && problems.get(template)
-    const missing = [
-      ...(broken ? [broken] : []),
-      ...Object.entries(required)
-        .filter(([, v]) => !v)
-        .map(([k]) => k),
-    ]
+    const absent = Object.entries(required)
+      .filter(([, v]) => !v)
+      .map(([k]) => k)
+    const missing = [...(broken ? [broken] : []), ...absent]
+    // A template can render empty even when its fields are filled; the fields come first.
+    if (template && !broken && !absent.length) {
+      if (!heading.trim()) missing.push(`${name} title is empty`)
+      if (!body.trim()) missing.push(`${name} text is empty`)
+    }
     for (const slot of files) {
       if (!d[slot] || d[slot].offline)
         missing.push(
@@ -198,16 +204,18 @@ export function outputs(d: Day, p: Preset) {
       exported: d.exported[name] === signature,
     }
   }
+  // YouTube gets the rendered heading, so its limit applies to that, not the bare title.
+  const ytHeading = yt.title ?? title
   return [
     make(
       0,
-      yt.title ?? title,
+      ytHeading,
       yt.description ?? '',
       ['video'],
       {
         Title: title,
         Description: desc,
-        [`Title under ${titleLimit} characters`]: title.length <= titleLimit,
+        [`YouTube title under ${titleLimit} characters`]: ytHeading.length <= titleLimit,
       },
       `Schedule a Short${d.tags.trim() ? ` · Tags: ${d.tags.trim()}` : ''}`,
       'youtube',

@@ -119,7 +119,10 @@ const Destinations = z.strictObject({
           id: z.string().min(1).optional(),
         }),
       )
-      .min(1),
+      .min(1)
+      .refine((ps) => new Set(ps.map((p) => p.network)).size === ps.length, {
+        error: 'list each network once',
+      }),
   }),
   spotify: z.strictObject({
     enabled: Enabled,

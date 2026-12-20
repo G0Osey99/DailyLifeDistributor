@@ -9,7 +9,7 @@ import type {
   Scenario,
   SimulationConnector,
 } from './types.js'
-import { dependencies, SimulatedAuthError } from './types.js'
+import { dependencies, labels, reached, SimulatedAuthError, span } from './types.js'
 
 type Row = { id: string; state: Job['state']; snapshot: string; checkpoint: string }
 function decode(row: Row): Job {
@@ -39,6 +39,9 @@ function checkpoint(j: Job): Checkpoint {
     polls,
     items,
     finished,
+    requeued,
+    waitingSince,
+    recovered,
     log,
   } = j
   return {
@@ -59,6 +62,9 @@ function checkpoint(j: Job): Checkpoint {
     polls,
     items,
     finished,
+    requeued,
+    waitingSince,
+    recovered,
     log,
   }
 }
@@ -187,6 +193,12 @@ export class SimulationQueue {
       const job = decode(row)
       if (action === 'cancel') {
         if (job.state === 'cancelled') return
+        // Cancelling only forgets the run here; anything already at the destination would stay
+        // there and the next run would post it again. Pull (step 3.1) removes it properly.
+        if (!job.sample && reached(job))
+          throw Error(
+            `This run already reached ${labels[job.destination]}. Remove it there by hand for now; Pull arrives in step 3.1.`,
+          )
         job.phase = 'Cancelled'
         job.state = 'cancelled'
         job.message = ''
@@ -197,10 +209,19 @@ export class SimulationQueue {
         job.phase = 'Queued'
         job.message = ''
         job.retries = 0
+        job.requeued = this.db.now()
       }
       job.log.push(job.phase)
       this.save(job, row.state)
     })
+  }
+  get(id: string) {
+    const row = this.db.one<Row>(
+      'SELECT * FROM simulation_jobs WHERE id=? AND series_id=?',
+      id,
+      this.series,
+    )
+    return row && decode(row)
   }
   /** The newest run for a date, cancelled or not; a different date's result never counts. */
   latest(destination: Destination, date: string, sample: boolean) {
@@ -213,18 +234,40 @@ export class SimulationQueue {
     )
     return row && decode(row)
   }
-  /** True once the same date's upstream result is attached to the job. */
-  private resolve(job: Job) {
+  /**
+   * True once the same date's upstream result is attached to the job; otherwise the phase to show
+   * while it waits. Until the job has used the result, the result must still be the newest run's.
+   */
+  private resolve(job: Job): true | string {
     const need = dependencies[job.destination]
-    if (!job.needs || job.upstream || !need) return true
+    if (!job.needs || !need) return true
     const source = this.latest(job.needs, job.date, job.sample)
-    if (!source || source.state === 'cancelled')
-      throw Error(
+    const gone = () =>
+      Error(
         `The ${need.label} run for ${job.date} was cancelled or is missing. Cancel this item, add the ${need.field.toLowerCase()} in Planner or run ${need.label} again, then run it again.`,
       )
-    if ((source.state !== 'scheduled' && source.state !== 'processed') || !source.result)
-      return false
+    if (job.upstream) {
+      if (
+        !job.link &&
+        (!source || source.state === 'cancelled' || source.result !== job.upstream.id)
+      )
+        throw gone()
+      return true
+    }
+    if (!source || source.state === 'cancelled') throw gone()
+    if ((source.state !== 'scheduled' && source.state !== 'processed') || !source.result) {
+      job.waitingSince ??= this.db.now()
+      const cap = job.wait?.capS
+      if (cap && Date.parse(this.db.now()) - Date.parse(job.waitingSince) > cap * 1000)
+        throw Error(
+          `Waited ${span(cap)} for ${need.label}. Run ${need.label} for ${job.date} or add the ${need.field.toLowerCase()} in Planner, then retry.`,
+        )
+      return source.state === 'failed'
+        ? `Waiting for ${need.label} · its run failed, retry it`
+        : `Waiting for ${need.label}`
+    }
     job.upstream = { id: source.result, title: source.title }
+    job.waitingSince = undefined
     job.log.push(`Using the ${need.label} result for ${job.date} · ${source.result}`)
     return true
   }
@@ -255,13 +298,13 @@ export class SimulationQueue {
         const logged = job.log.length
         try {
           if (!connector) throw Error('Connector unavailable.')
-          if (!this.resolve(job)) {
-            const waiting = `Waiting for ${dependencies[job.destination]?.label}`
+          const waiting = this.resolve(job)
+          if (waiting !== true) {
             if (job.phase === waiting) continue
             job.phase = waiting
             job.log.push(`${waiting} · ${job.date}`)
             slot = false
-          } else if (full) {
+          } else if (full && !connector.polling?.(job)) {
             // Save only an upstream result attached just now.
             if (job.log.length === logged) continue
             slot = false
@@ -272,6 +315,8 @@ export class SimulationQueue {
             job.attempts++
             job.log.push(`Attempt ${job.attempts}`)
           } else {
+            // Check the file first, so a run that fails the check never uses a daily upload.
+            this.validate(job)
             if (connector.dailyStarts && job.phase === 'Start') {
               const { used, limit, key } = this.usage(connector)
               if (used >= limit)
@@ -280,8 +325,9 @@ export class SimulationQueue {
                 )
               setSetting(this.db, key, used + 1)
             }
-            this.validate(job)
+            const before = job.retries
             if (connector.advance(job) === 'waiting') slot = false
+            if (job.retries > before) job.recovered = (job.recovered ?? 0) + job.retries - before
           }
         } catch (error) {
           job.message = error instanceof Error ? error.message : 'Simulation failed.'

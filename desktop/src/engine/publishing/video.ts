@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs'
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { Temporal } from '@js-temporal/polyfill'
 import { FilePathSource, Input, MP4, QTFF, WEBM } from 'mediabunny'
 import { blank, type Day, preset, type Slot } from '../../editor/day.js'
@@ -32,6 +32,53 @@ export async function inspectVideo(path: string) {
   }
 }
 
+/** Width and height from a JPEG, PNG or WebP header; anything else isn't a usable image. */
+export function inspectImage(path: string) {
+  const fd = openSync(path, 'r')
+  const b = Buffer.alloc(512 * 1024)
+  let n = 0
+  try {
+    n = readSync(fd, b, 0, b.length, 0)
+  } finally {
+    closeSync(fd)
+  }
+  const ascii = (start: number, end: number) => b.toString('ascii', start, end)
+  let size: { width: number; height: number } | undefined
+  if (n >= 24 && b.readUInt32BE(0) === 0x89504e47 && ascii(12, 16) === 'IHDR')
+    size = { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
+  else if (n >= 30 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') {
+    const kind = ascii(12, 16)
+    if (kind === 'VP8X') size = { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) }
+    else if (kind === 'VP8L') {
+      const bits = b.readUInt32LE(21)
+      size = { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
+    } else if (kind === 'VP8 ')
+      size = { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff }
+  } else if (b[0] === 0xff && b[1] === 0xd8) {
+    // Walk the segments to the start-of-frame marker, which holds the dimensions.
+    let i = 2
+    while (i + 9 < n) {
+      if (b[i] !== 0xff) {
+        i++
+        continue
+      }
+      const m = b[i + 1] ?? 0
+      if (m === 0xff || m === 0x01 || (m >= 0xd0 && m <= 0xd8)) {
+        i += m === 0xff ? 1 : 2
+        continue
+      }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        size = { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) }
+        break
+      }
+      i += 2 + b.readUInt16BE(i + 2)
+    }
+  }
+  if (!size?.width || !size.height)
+    throw Error('Cannot read the image. Use a JPEG, PNG or WebP file.')
+  return { ...size, seconds: 0 }
+}
+
 const attachName = {
   video: 'a vertical video',
   thumbnail: 'the email thumbnail',
@@ -48,7 +95,7 @@ export async function prepareFile(
   const asset = day[slot]
   if (!asset) throw Error(`Attach ${attachName[slot]} first.`)
   const path = resolveFile(db, asset.id, slot)
-  const metadata = slot === 'video' ? await inspectVideo(path) : { width: 0, height: 0, seconds: 0 }
+  const metadata = slot === 'video' ? await inspectVideo(path) : inspectImage(path)
   resolveFile(db, asset.id, slot)
   return build(
     series,
@@ -89,7 +136,7 @@ export function samplePlan(
   const file =
     slot === 'video'
       ? { ...day.video, width: 1080, height: 1920, seconds: 42 }
-      : { ...day[slot], id: 'sample', width: 0, height: 0, seconds: 0 }
+      : { ...day[slot], id: 'sample', width: 1600, height: 900, seconds: 0 }
   return build(series, day, file as Plan['file'], true, upstream)
 }
 

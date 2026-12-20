@@ -474,3 +474,46 @@ header .save {
   color: #9f4419;
   background: #fff2e6;
 }
+
+.shipDay {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 4px 16px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+}
+.shipDay label {
+  gap: 8px;
+  font-weight: 540;
+}
+.shipDay table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+}
+.shipDay th {
+  text-align: left;
+  font-weight: 560;
+  color: var(--mute);
+  padding: 6px 8px 6px 0;
+}
+.shipDay td {
+  padding: 8px 8px 8px 0;
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.shipDay td small {
+  display: block;
+  color: var(--mute);
+  white-space: normal;
+}
+.shipDay tr[data-state="failed"] td:nth-child(2) {
+  color: #b42318;
+  font-weight: 560;
+}

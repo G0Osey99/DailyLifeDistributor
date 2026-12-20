@@ -11,6 +11,7 @@ import {
   dependencies,
   outputIndex,
   type Plan,
+  type ShipResult,
   scenariosFor,
 } from './types.js'
 import { prepareFile, sampleDate, samplePlan } from './video.js'
@@ -44,6 +45,82 @@ export function publishing(db: Db, series: Series) {
     const source = need && queue.latest(need.on, date, sample)
     return !!source && source.state !== 'cancelled'
   }
+  const slot = (destination: Destination) =>
+    (slotFor as Partial<Record<Destination, 'photo' | 'thumbnail'>>)[destination]
+  /** Builds checked plans; throws if the entry changed while files were being checked. */
+  async function plans(destination: Destination, dates: string[]) {
+    const days = loadDays(db, series.id)
+    const built: Plan[] = []
+    for (const date of [...dates].sort()) {
+      const day = days[date]
+      if (!day) throw Error(`${date} has no saved entry.`)
+      try {
+        built.push(
+          await prepareFile(
+            db,
+            series,
+            day,
+            builders[destination],
+            slot(destination),
+            upstream(destination, date, false),
+          ),
+        )
+      } catch (e) {
+        throw Error(`${date} · ${e instanceof Error ? e.message : 'Invalid file'}`)
+      }
+    }
+    const current = loadDays(db, series.id)
+    for (const plan of built) {
+      const before = days[plan.date],
+        after = current[plan.date]
+      if (
+        !before ||
+        !after ||
+        after[plan.file.slot ?? 'video']?.offline ||
+        outputs(before, preset(series))[outputIndex[destination]]?.signature !==
+          outputs(after, preset(series))[outputIndex[destination]]?.signature
+      )
+        throw Error('An entry changed during review. Check it and try again.')
+    }
+    return built
+  }
+  /**
+   * Ships one date everywhere, upstream destinations first so Rock can wait on them. Work that
+   * is queued, running or done is found, not repeated; a failed run is retried; anything not
+   * ready is skipped with its reason. Running it again never posts twice.
+   */
+  async function ship(date: string): Promise<ShipResult[]> {
+    const order: Destination[] = ['youtube', 'wistia', 'vista', 'rock-daily', 'rock-email']
+    const results: ShipResult[] = []
+    for (const destination of order) {
+      const skip = (reason: string) => results.push({ destination, origin: 'skipped', reason })
+      if (!series.destinations[destination].enabled) {
+        skip('Turned off for this series.')
+        continue
+      }
+      if (!queue.connected(destination)) {
+        skip('Connect the practice channel first.')
+        continue
+      }
+      const last = queue.latest(destination, date, false)
+      if (last && last.state !== 'cancelled' && last.state !== 'failed') {
+        results.push({ destination, origin: 'found' })
+        continue
+      }
+      if (last?.state === 'failed') {
+        queue.control(last.id, 'retry')
+        results.push({ destination, origin: 'retried', reason: last.message })
+        continue
+      }
+      try {
+        queue.enqueue(await plans(destination, [date]), 'normal')
+        results.push({ destination, origin: 'created' })
+      } catch (e) {
+        skip((e instanceof Error ? e.message : 'Not ready.').replace(`${date} · `, ''))
+      }
+    }
+    return results
+  }
   async function command(raw: unknown) {
     const cmd: Command = commandSchema.parse(raw)
     if ('scenario' in cmd && !scenariosFor(cmd.destination).includes(cmd.scenario))
@@ -57,54 +134,27 @@ export function publishing(db: Db, series: Series) {
         const date = sampleDate(series, db.clock())
         if (need && !upstream(cmd.destination, date, true))
           throw Error(`Run a ${need.label} sample first. This sample uses its result.`)
-        const slot = (slotFor as Partial<Record<Destination, 'photo' | 'thumbnail'>>)[
-          cmd.destination
-        ]
         queue.enqueue(
-          [samplePlan(series, db.clock(), builders[cmd.destination], slot, !!need)],
+          [
+            samplePlan(
+              series,
+              db.clock(),
+              builders[cmd.destination],
+              slot(cmd.destination),
+              !!need,
+            ),
+          ],
           cmd.scenario,
         )
         break
       }
-      case 'enqueue': {
-        const days = loadDays(db, series.id)
-        const plans: Plan[] = []
-        const slot = (slotFor as Partial<Record<Destination, 'photo' | 'thumbnail'>>)[
-          cmd.destination
-        ]
-        for (const date of [...cmd.dates].sort()) {
-          const day = days[date]
-          if (!day) throw Error(`${date} has no saved entry.`)
-          try {
-            plans.push(
-              await prepareFile(
-                db,
-                series,
-                day,
-                builders[cmd.destination],
-                slot,
-                upstream(cmd.destination, date, false),
-              ),
-            )
-          } catch (e) {
-            throw Error(`${date} · ${e instanceof Error ? e.message : 'Invalid file'}`)
-          }
-        }
-        const current = loadDays(db, series.id)
-        for (const plan of plans) {
-          const before = days[plan.date],
-            after = current[plan.date]
-          if (
-            !before ||
-            !after ||
-            after[plan.file.slot ?? 'video']?.offline ||
-            outputs(before, preset(series))[outputIndex[cmd.destination]]?.signature !==
-              outputs(after, preset(series))[outputIndex[cmd.destination]]?.signature
-          )
-            throw Error('An entry changed during review. Check it and try again.')
-        }
-        queue.enqueue(plans, cmd.scenario)
+      case 'enqueue':
+        queue.enqueue(await plans(cmd.destination, cmd.dates), cmd.scenario)
         break
+      case 'ship': {
+        // Ship first, so the board returned includes the runs it just queued or retried.
+        const results = await ship(cmd.date)
+        return { ...queue.board(), shipped: { date: cmd.date, results } }
       }
       default:
         queue.control(cmd.id, cmd.type)

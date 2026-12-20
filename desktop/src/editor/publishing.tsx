@@ -29,6 +29,7 @@ import {
 import { PlatformIcon } from './art.js'
 import { type Day, dateLabel, outputs, type Preset, platforms, shift, week } from './day.js'
 import { bytes, friendly, instant, schedule, zoneName } from './format.js'
+import { ShipDay } from './ship.js'
 import './publishing.css'
 
 export type Page = 'Planner' | 'Publishing' | 'Connections'
@@ -360,6 +361,7 @@ export function Publishing({
   const [scenario, pick] = useState<Scenario>('normal')
   const [anchor, move] = useState(date)
   const [filter, filterBy] = useState('All')
+  const [shipped, setShipped] = useState<Board['shipped']>()
   useEffect(() => {
     const off = window.studio.subscribe(setBoard)
     window.studio
@@ -372,7 +374,9 @@ export function Publishing({
     setBusy(true)
     setError('')
     try {
-      setBoard(await window.studio.simulation(cmd))
+      const next = await window.studio.simulation(cmd)
+      setBoard(next)
+      if (next.shipped) setShipped(next.shipped)
       if (cmd.type === 'enqueue' || cmd.type === 'sample') {
         select([])
         filterBy('All')
@@ -579,6 +583,16 @@ export function Publishing({
                 </button>
               </div>
             </div>
+            <ShipDay
+              dates={dates}
+              days={days}
+              initial={date}
+              board={board}
+              shipped={shipped}
+              busy={busy}
+              saved={saved}
+              run={run}
+            />
             <div className="filters row destinations">
               {destinations.map((target) => (
                 <button

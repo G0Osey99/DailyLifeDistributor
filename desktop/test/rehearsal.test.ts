@@ -347,6 +347,14 @@ it('says when the upstream run failed, and stops waiting at the series cap', asy
     state: 'failed',
     message: expect.stringMatching(/^Waited 1 min for YouTube/),
   })
+  // A retry waits afresh instead of failing at once on the old timer.
+  const email = jobOf(queue.board(), 'rock-email')
+  await command({ type: 'retry', id: email?.id })
+  queue.tick()
+  expect(jobOf(queue.board(), 'rock-email')).toMatchObject({
+    state: 'queued',
+    phase: 'Waiting for YouTube · its run failed, retry it',
+  })
 })
 
 it('counts automatic retries, checks images and typed names, and ships once when asked twice', async () => {

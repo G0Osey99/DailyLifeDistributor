@@ -210,6 +210,8 @@ export class SimulationQueue {
         job.message = ''
         job.retries = 0
         job.requeued = this.db.now()
+        // A retry gets a fresh wait for its upstream result.
+        job.waitingSince = undefined
       }
       job.log.push(job.phase)
       this.save(job, row.state)

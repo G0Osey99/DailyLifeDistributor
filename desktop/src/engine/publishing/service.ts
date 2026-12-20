@@ -3,19 +3,22 @@ import { loadDays, resolveFile } from '../../editor/store.js'
 import type { Series } from '../config.js'
 import type { Db } from '../db/index.js'
 import { SimulationQueue } from './queue.js'
-import { commandSchema, outputIndex, type Plan } from './types.js'
+import { commandSchema, outputIndex, type Plan, scenariosFor } from './types.js'
 import { prepareVideo, samplePlan } from './video.js'
+import { vista, vistaPlan } from './vista.js'
 import { wistia, wistiaPlan } from './wistia.js'
 import { youtube, youtubePlan } from './youtube.js'
 
-const builders = { youtube: youtubePlan, wistia: wistiaPlan }
+const builders = { youtube: youtubePlan, wistia: wistiaPlan, vista: vistaPlan }
 
 export function publishing(db: Db, series: Series) {
-  const queue = new SimulationQueue(db, series.id, [youtube, wistia], (job) => {
+  const queue = new SimulationQueue(db, series.id, [youtube, wistia, vista], (job) => {
     if (!job.sample && !job.media) resolveFile(db, job.file.id, 'video')
   })
   async function command(raw: unknown) {
     const cmd = commandSchema.parse(raw)
+    if ('scenario' in cmd && !scenariosFor(cmd.destination).includes(cmd.scenario))
+      throw Error('That practice problem does not apply to this destination.')
     switch (cmd.type) {
       case 'connection':
         queue.connect(cmd.destination, cmd.enabled)

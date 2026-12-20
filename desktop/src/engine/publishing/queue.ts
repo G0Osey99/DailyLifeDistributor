@@ -25,6 +25,7 @@ function checkpoint(j: Job): Checkpoint {
     result,
     receipt,
     media,
+    profiles,
     log,
   } = j
   return {
@@ -39,6 +40,7 @@ function checkpoint(j: Job): Checkpoint {
     result,
     receipt,
     media,
+    profiles,
     log,
   }
 }

@@ -1,9 +1,12 @@
 import { z } from 'zod'
-export const destinations = ['youtube', 'wistia'] as const
+export const destinations = ['youtube', 'wistia', 'vista'] as const
 export type Destination = (typeof destinations)[number]
-export const outputIndex = { youtube: 0, wistia: 2 } as const
+export const outputIndex = { youtube: 0, wistia: 2, vista: 3 } as const
 const destination = z.enum(destinations).default('youtube')
-export const scenarios = ['normal', 'interrupted', 'unavailable', 'expired'] as const
+export const scenarios = ['normal', 'interrupted', 'unavailable', 'expired', 'profile'] as const
+// A failed social profile only exists where one post targets several profiles.
+export const scenariosFor = (d: Destination) =>
+  scenarios.filter((s) => s !== 'profile' || d === 'vista')
 export type Scenario = (typeof scenarios)[number]
 export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('connection'), destination, enabled: z.boolean() }),
@@ -33,6 +36,12 @@ export type Plan = {
     body: Record<string, unknown>
   }
 }
+export type Profile = { network: string; id: string }
+export type ProfileResult = Profile & {
+  state: 'pending' | 'scheduled' | 'failed'
+  post?: string
+  error?: string
+}
 export type Checkpoint = {
   phase: string
   offset: number
@@ -46,6 +55,7 @@ export type Checkpoint = {
   receipt?: { title: string; privacyStatus: string; publishAt: string }
   result?: string
   session?: string
+  profiles?: ProfileResult[]
 }
 export type Job = Plan &
   Checkpoint & {

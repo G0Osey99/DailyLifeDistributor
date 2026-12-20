@@ -451,3 +451,26 @@ header .save {
   gap: 9px;
   padding: 0 14px;
 }
+
+.job .profiles {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 10px;
+  list-style: none;
+  font-size: 12px;
+}
+.job .profiles li {
+  padding: 3px 9px;
+  border-radius: 999px;
+  color: var(--mute);
+  background: var(--line);
+}
+.job .profiles li[data-state="scheduled"] {
+  color: #037358;
+  background: var(--mint);
+}
+.job .profiles li[data-state="failed"] {
+  color: #9f4419;
+  background: #fff2e6;
+}

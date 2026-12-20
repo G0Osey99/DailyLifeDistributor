@@ -30,6 +30,7 @@ export const daySchema = z.object({
   scripture: field,
   credit: field,
   emailFooter: field,
+  footerOff: z.boolean().default(false),
   youtube: field,
   wistia: field,
   video: assetSchema.optional(),
@@ -217,7 +218,7 @@ export function outputs(d: Day, p: Preset) {
     make(
       5,
       named,
-      join(desc, d.emailFooter.trim() || p.email),
+      join(desc, d.footerOff ? '' : d.emailFooter.trim() || p.email),
       ['thumbnail'],
       { Description: desc, 'YouTube link': youtubeLink(d.youtube.trim()) },
       `Save as a Rock draft · SMS mirrors the email · YouTube: ${d.youtube || 'waiting on the Short'}`,

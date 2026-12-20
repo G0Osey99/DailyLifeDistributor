@@ -21,11 +21,15 @@ header {
   gap: 6px;
   align-items: center;
   font-size: 12px;
-  color: #62528e;
-  background: #efedfc;
+  color: var(--ink);
+  background: repeating-linear-gradient(135deg, #f6e7c8 0 6px, #fbf1dd 6px 12px);
   padding: 6px 10px;
   border-radius: 20px;
-  font-weight: 560;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.simBadge::before {
+  background: #b86a1c;
 }
 .simBadge::before {
   content: "";
@@ -60,7 +64,8 @@ header .save {
   header .pages svg {
     display: none;
   }
-  .simBadge {
+  .simBadge .long,
+  header .workspace .church {
     display: none;
   }
 }
@@ -227,6 +232,36 @@ header .save {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
 }
+.handoffRow {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 0;
+  border-radius: 0;
+  text-align: left;
+  font-weight: inherit;
+}
+.handoffRow small {
+  color: var(--accent);
+  gap: 4px;
+}
+.queueSummary {
+  margin-top: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  background: #e9f1ff;
+  color: #2c4f99;
+  font-size: 13px;
+  font-weight: 560;
+}
+.groupLabel {
+  margin-top: 26px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.offline .primary {
+  margin-left: auto;
+  min-height: 32px;
+}
 .handoffs .platformTile {
   background: var(--paper);
   border: none;
@@ -323,8 +358,12 @@ header .save {
 .job summary {
   color: var(--mute);
   font-size: 12px;
-  padding: 10px 0 0 37px;
+  padding: 10px 0 0;
   justify-content: start;
+}
+.job > [role="alert"],
+.job > details {
+  margin-left: 37px;
 }
 .job pre {
   white-space: pre-wrap;
@@ -334,7 +373,7 @@ header .save {
   padding: 14px;
   font: 12px / 1.6 monospace;
 }
-.job h4 {
+.job h3 {
   margin-top: 18px;
 }
 .job button {

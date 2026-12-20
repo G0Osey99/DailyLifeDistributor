@@ -11,6 +11,7 @@ import {
   Plug,
   RotateCcw,
   ShieldCheck,
+  Unlink,
   X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -72,6 +73,7 @@ type Props = {
   edit: (date: string) => void
   saved: boolean
   rail: ReactNode
+  handoff: () => void
 }
 type Action = (cmd: Command) => Promise<boolean>
 function Connections({
@@ -79,19 +81,21 @@ function Connections({
   run,
   busy,
   open,
+  handoff,
 }: {
   board: Board
   run: Action
   busy: boolean
   open: (destination: Destination) => void
+  handoff: () => void
 }) {
   return (
     <div className="connections enter">
       <div className="pageTitle">
         <h1>Connections</h1>
         <p>
-          Practice mode: connect a local practice channel to rehearse uploads, scheduling and
-          recovery. No accounts, uploads or public posts.
+          Practice mode: connect a local practice channel to try uploads, scheduling and dropped
+          connections. Nothing is uploaded or posted.
         </p>
         <small className="row">
           <ShieldCheck size={15} />
@@ -116,8 +120,8 @@ function Connections({
                     {connected
                       ? 'Practice channel connected · Local only'
                       : isWistia
-                        ? 'Rehearse folder uploads and encoding checks. Rock sync stays manual.'
-                        : 'Rehearse private uploads, scheduling and recovery. No Google account needed.'}
+                        ? 'Try folder uploads and encoding checks. Rock sync stays manual.'
+                        : 'Try uploads, scheduling and dropped connections. No Google account needed.'}
                   </p>
                 </div>
                 <span className="status" data-state={connected ? 'ready' : 'empty'}>
@@ -131,7 +135,7 @@ function Connections({
                     disabled={busy}
                     onClick={() => run({ type: 'connection', destination, enabled: !connected })}
                   >
-                    <Link2 size={16} />
+                    {connected ? <Unlink size={16} /> : <Link2 size={16} />}
                     {connected ? 'Disconnect' : 'Connect practice channel'}
                   </button>
                   {connected && (
@@ -143,8 +147,8 @@ function Connections({
               </div>
               {connected && (
                 <small className="channelNote">
-                  Disconnecting pauses pending uploads. Reconnect to continue from saved
-                  checkpoints.
+                  Disconnecting pauses pending uploads. When you reconnect, unfinished uploads pick
+                  up where they stopped.
                 </small>
               )}
             </div>
@@ -153,14 +157,14 @@ function Connections({
       </div>
       <h2>Staff handoffs</h2>
       <p>
-        These destinations are posted by staff. Prepare them in the Planner, then use Staff handoff.
+        Staff post these by hand. Prepare them in the Planner, then export them from Staff handoff.
       </p>
       <div className="handoffs">
         {platforms.map(
           (name, i) =>
             i !== outputIndex.youtube &&
             i !== outputIndex.wistia && (
-              <div className="row" key={name}>
+              <button type="button" className="row handoffRow" key={name} onClick={handoff}>
                 <span className="platformTile">
                   <PlatformIcon index={i} />
                 </span>
@@ -168,8 +172,10 @@ function Connections({
                   {i >= 4 ? 'Rock · ' : ''}
                   {name}
                 </strong>
-                <small>Manual</small>
-              </div>
+                <small>
+                  Staff handoff <ArrowRight size={14} />
+                </small>
+              </button>
             ),
         )}
       </div>
@@ -198,8 +204,7 @@ function JobRow({
         <div className="jobTitle">
           <strong>{job.title}</strong>
           <small>
-            {platforms[outputIndex[job.destination]]} · {job.sample ? 'Sample · ' : ''}
-            {schedule(job.schedule)}
+            {platforms[outputIndex[job.destination]]} · {schedule(job.schedule)}
           </small>
         </div>
         <span className="status" data-state={job.state}>
@@ -207,19 +212,22 @@ function JobRow({
           {active && !connected ? 'Paused' : (phaseLabel[job.phase] ?? job.phase)}
         </span>
         {job.state === 'failed' && (
-          <>
-            {!connected && <small className="hint">Reconnect to retry</small>}
-            <button
-              type="button"
-              disabled={busy || !connected}
-              className="secondary"
-              title={connected ? undefined : 'Reconnect the practice channel in Connections first'}
-              onClick={() => run({ type: 'retry', id: job.id })}
-            >
-              <RotateCcw size={14} />
-              Retry
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={busy}
+            className="secondary"
+            onClick={async () => {
+              if (
+                !connected &&
+                !(await run({ type: 'connection', destination: job.destination, enabled: true }))
+              )
+                return
+              run({ type: 'retry', id: job.id })
+            }}
+          >
+            <RotateCcw size={14} />
+            {connected ? 'Retry' : 'Reconnect and retry'}
+          </button>
         )}
         {job.state !== 'cancelled' && (
           <button type="button" disabled={busy} onClick={() => run({ type: 'cancel', id: job.id })}>
@@ -253,18 +261,28 @@ function JobRow({
         )}
         {job.publishAt && <p>Publishes {instant(job.publishAt, zone)}</p>}
         {job.result && <p>Practice ID · {job.result}</p>}
-        <h4>Practice log</h4>
+        <h3>Practice log</h3>
         <pre>{job.log.join('\n')}</pre>
         <details className="developer">
           <summary>Developer details</summary>
-          <h4>{job.destination === 'wistia' ? 'Wistia' : 'YouTube'} request preview</h4>
+          <h3>{job.destination === 'wistia' ? 'Wistia' : 'YouTube'} request preview</h3>
           <pre>{JSON.stringify(job.request, null, 2)}</pre>
         </details>
       </details>
     </article>
   )
 }
-export function Publishing({ date, days, settings, page, open, edit, saved, rail }: Props) {
+export function Publishing({
+  date,
+  days,
+  settings,
+  page,
+  open,
+  edit,
+  saved,
+  rail,
+  handoff,
+}: Props) {
   const [board, setBoard] = useState<Board>({ connections: {}, jobs: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -324,7 +342,7 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
         j.destination === destination && j.date === key && !j.sample && j.state !== 'cancelled',
     )
     const reason = existing
-      ? (phaseLabel[existing.phase] ?? existing.phase)
+      ? [phaseLabel[existing.phase] ?? existing.phase, copy?.heading].filter(Boolean).join(' · ')
       : copy?.missing.length
         ? `Needs ${copy.missing.join(', ')}`
         : copy?.done
@@ -343,6 +361,23 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
     Failed: jobs.filter((j) => j.state === 'failed'),
   }
   const visible = groups[filter] ?? jobs
+  const real = visible.filter((j) => !j.sample)
+  const samples = visible.filter((j) => j.sample)
+  const uploading = jobs.filter((j) => j.state === 'running')
+  const waiting = jobs.filter((j) => j.state === 'queued')
+  async function cancelAll() {
+    for (const job of [...waiting, ...uploading]) await run({ type: 'cancel', id: job.id })
+  }
+  const jobRow = (job: Job) => (
+    <JobRow
+      key={job.id}
+      job={job}
+      busy={busy}
+      zone={settings.zone}
+      connected={!!board.connections[job.destination]?.connected}
+      run={run}
+    />
+  )
   const sample = jobs.some(
     (j) =>
       j.destination === destination &&
@@ -419,7 +454,7 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
           >
             {eligible.length && eligible.length === selected.length
               ? 'Clear selection'
-              : `Select ready dates (${eligible.length})`}
+              : `Select ${eligible.length} ready ${eligible.length === 1 ? 'date' : 'dates'}`}
           </button>
         </aside>
       ) : (
@@ -439,6 +474,7 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
             board={board}
             busy={busy}
             run={run}
+            handoff={handoff}
             open={(target) => {
               change(target)
               open('Publishing')
@@ -482,9 +518,17 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
             {!connection?.connected && (
               <div className="offline row">
                 <PauseCircle size={18} />
-                Connect the practice channel to run or resume the queue.
-                <button type="button" className="inline" onClick={() => open('Connections')}>
-                  Open Connections
+                {jobs.some((j) => j.state === 'failed' || j.state === 'queued')
+                  ? 'The practice channel is disconnected, so the queue is paused.'
+                  : 'Connect the practice channel to run dates.'}
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => run({ type: 'connection', destination, enabled: true })}
+                >
+                  <Link2 size={15} />
+                  Connect
                 </button>
               </div>
             )}
@@ -575,17 +619,28 @@ export function Publishing({ date, days, settings, page, open, edit, saved, rail
                 </button>
               ))}
             </div>
+            {uploading.length + waiting.length > 0 && (
+              <div className="queueSummary row between" role="status">
+                <span>
+                  {uploading.length} uploading · {waiting.length} queued
+                  {!connection?.connected && ' · paused'}
+                </span>
+                <button type="button" disabled={busy} onClick={cancelAll}>
+                  <X size={15} />
+                  Cancel all
+                </button>
+              </div>
+            )}
             {visible.length ? (
-              visible.map((job) => (
-                <JobRow
-                  key={job.id}
-                  job={job}
-                  busy={busy}
-                  zone={settings.zone}
-                  connected={!!board.connections[job.destination]?.connected}
-                  run={run}
-                />
-              ))
+              <>
+                {real.map(jobRow)}
+                {samples.length > 0 && (
+                  <>
+                    <h3 className="groupLabel">Practice samples</h3>
+                    {samples.map(jobRow)}
+                  </>
+                )}
+              </>
             ) : (
               <div className="emptyQueue">
                 <ListVideo size={23} />

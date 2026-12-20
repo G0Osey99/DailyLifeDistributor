@@ -22,7 +22,7 @@ export function clock(time: string) {
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 /** "2:00 PM ET", or a fallback when no time is set. */
-export const when = (time: string | undefined, zone: string, fallback = 'Date only') =>
+export const when = (time: string | undefined, zone: string, fallback = 'Any time that day') =>
   time ? `${clock(time)} ${zoneShort(zone)}` : fallback
 export function bytes(size: number) {
   if (size >= 1024 ** 3) return `${(size / 1024 ** 3).toFixed(1)} GB`

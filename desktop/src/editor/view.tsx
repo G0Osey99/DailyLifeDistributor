@@ -1,8 +1,8 @@
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
-  Building2,
   CalendarCheck2,
   Check,
   CheckCheck,
@@ -17,6 +17,7 @@ import {
   FileText,
   FolderOpen,
   FolderOutput,
+  Keyboard,
   Link2,
   ListChecks,
   LoaderCircle,
@@ -50,18 +51,32 @@ import {
   smsLimit,
   titleLimit,
   week,
+  youtubeLink,
 } from './day.js'
-import { friendly, when, zoneName } from './format.js'
+import { friendly, when, zoneName, zoneShort } from './format.js'
 import './style.css'
 import type {} from './preload.js'
 import { type Page, PageLinks, Publishing } from './publishing.js'
 
 const api = window.studio
 type Data = Awaited<ReturnType<typeof api.load>>
-type Sent = { folder: string; count: number }
+type Sent = { folder: string; count: number; request: Selection }
 const tabs = ['Details', 'Devotional', 'Links & timing']
 const slotLabel = { video: 'Vertical video', thumbnail: 'Email thumbnail', photo: 'Verse photo' }
 const fileUrl = (id: string) => `asset://${id}/media`
+const shortNames = ['Shorts', 'Spotify', 'Wistia', 'Vista', 'Rock app', 'Email']
+const shortcuts = [
+  ['⌘ ←  /  ⌘ →', 'Previous or next day'],
+  ['⌘ E', 'Staff handoff'],
+  ['⌘ ⇧ C', 'Copy the message shown in the preview'],
+  ['← →', 'Move between Details, Devotional and Links & timing'],
+  ['⌘ /', 'Show these shortcuts'],
+]
+// One line on what still stops a destination; the Short's link only exists after it goes live.
+const needText = (missing: string[]) =>
+  missing.length === 1 && missing[0] === 'YouTube link'
+    ? 'Waiting on the Short’s link'
+    : `Needs ${missing.join(', ')}`
 // Short, factual steps for whoever posts each destination by hand.
 const guides = [
   [
@@ -240,18 +255,13 @@ function CopyButton({ value, label, hint }: { value: string; label: string; hint
     </button>
   )
 }
-function Guide({ index, name }: { index: number; name: string }) {
+function Steps({ index, name }: { index: number; name: string }) {
   return (
-    <details className="guide">
-      <summary title={`How to post to ${name}`} aria-label={`How to post to ${name}`}>
-        <CircleHelp size={16} />
-      </summary>
-      <ol>
-        {(guides[index] ?? []).map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-    </details>
+    <ol className="steps" id="steps" aria-label={`How to post to ${name}`}>
+      {(guides[index] ?? []).map((step) => (
+        <li key={step}>{step}</li>
+      ))}
+    </ol>
   )
 }
 function Preview({
@@ -275,73 +285,91 @@ function Preview({
   const sms = [o.body, day.youtube.trim()].filter(Boolean).join('\n\n')
   return (
     <div className="previewContent enter">
-      <div className={vertical ? 'portrait' : 'wide'} data-empty={empty}>
-        {empty ? (
-          <span className="placeholder">
-            {vertical ? <Video size={22} /> : <Picture size={22} />}
-            {file?.offline
-              ? 'File unavailable · Reattach it'
-              : error
-                ? 'Preview unavailable · Check in Finder'
-                : vertical
-                  ? 'Add a vertical video'
-                  : `Add a ${slot === 'photo' ? 'verse photo' : 'email thumbnail'}`}
+      {index === 1 ? (
+        <div className="spotify">
+          <span className="art">
+            {empty ? <Mark /> : <video src={fileUrl(file.id)} muted preload="metadata" />}
           </span>
-        ) : vertical ? (
-          <>
-            <video
-              ref={video}
-              src={fileUrl(file.id)}
-              playsInline
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)}
-              onError={() => setError(true)}
-            >
-              <track kind="captions" />
-            </video>
-            <button
-              type="button"
-              className="play"
-              aria-label={playing ? 'Pause preview' : 'Play preview'}
-              onClick={() => {
-                const v = video.current
-                if (v?.paused) v.play().catch(() => setError(true))
-                else v?.pause()
-              }}
-            >
-              {!playing && <Play size={22} />}
-            </button>
-          </>
-        ) : (
-          <img src={fileUrl(file.id)} alt={file.name} onError={() => setError(true)} />
-        )}
-        {index === 4 && (
-          <div className="verse">
-            {day.scripture}
-            <small>{day.passage}</small>
-          </div>
-        )}
-        {vertical && !playing && (
-          <div className="overlay">
-            {index === 0 && (
-              <div className="actions">
-                <ThumbsUp />
-                <MessageCircle />
-                <Share2 />
-              </div>
-            )}
-            <div className="account">
-              <span>
-                <Mark />
-              </span>
-              {series}
-            </div>
+          <span className="meta">
+            <small className="spotSub">{series}</small>
             <strong>{o.heading || 'Your episode title'}</strong>
-            <div>{index === 0 ? '#Shorts' : o.name}</div>
-          </div>
-        )}
-      </div>
+            <small className="spotSub">
+              Video episode · {dateLabel(day.date, { month: 'short', day: 'numeric' })}
+            </small>
+          </span>
+          <span className="spotPlay" aria-hidden="true">
+            <Play size={18} />
+          </span>
+        </div>
+      ) : (
+        <div className={vertical ? 'portrait' : 'wide'} data-empty={empty}>
+          {empty ? (
+            <span className="placeholder">
+              {vertical ? <Video size={22} /> : <Picture size={22} />}
+              {file?.offline
+                ? 'File unavailable · Reattach it'
+                : error
+                  ? 'Preview unavailable · Check in Finder'
+                  : vertical
+                    ? 'Add a vertical video'
+                    : `Add a ${slot === 'photo' ? 'verse photo' : 'email thumbnail'}`}
+            </span>
+          ) : vertical ? (
+            <>
+              <video
+                ref={video}
+                src={fileUrl(file.id)}
+                playsInline
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onEnded={() => setPlaying(false)}
+                onError={() => setError(true)}
+              >
+                <track kind="captions" />
+              </video>
+              <button
+                type="button"
+                className="play"
+                aria-label={playing ? 'Pause preview' : 'Play preview'}
+                onClick={() => {
+                  const v = video.current
+                  if (v?.paused) v.play().catch(() => setError(true))
+                  else v?.pause()
+                }}
+              >
+                {!playing && <Play size={22} />}
+              </button>
+            </>
+          ) : (
+            <img src={fileUrl(file.id)} alt={file.name} onError={() => setError(true)} />
+          )}
+          {index === 4 && (
+            <div className="verse">
+              {day.scripture}
+              <small>{day.passage}</small>
+            </div>
+          )}
+          {vertical && !playing && (
+            <div className="overlay">
+              {index === 0 && (
+                <div className="actions">
+                  <ThumbsUp />
+                  <MessageCircle />
+                  <Share2 />
+                </div>
+              )}
+              <div className="account">
+                <span>
+                  <Mark />
+                </span>
+                {series}
+              </div>
+              <strong>{o.heading || 'Your episode title'}</strong>
+              <div>{index === 0 ? '#Shorts' : o.name}</div>
+            </div>
+          )}
+        </div>
+      )}
       <div className="copytext">
         <b>{o.heading || 'Untitled episode'}</b>
         <p>{o.body || 'Add a description to preview your copy.'}</p>
@@ -369,10 +397,10 @@ function Preview({
           <small>{o.action}</small>
         )}
       </div>
-      <div className="row">
+      <div className="row copyActions">
         <CopyButton value={o.heading} label="Copy title" />
         <CopyButton
-          value={o.body}
+          value={index !== 2 && !day.description.trim() ? '' : o.body}
           label={index === 2 ? 'Copy folder' : 'Copy message'}
           hint={index === 2 ? undefined : 'Copy message (⌘⇧C)'}
         />
@@ -402,12 +430,20 @@ function Studio({ initial }: { initial: Data }) {
   const [saving, setSaving] = useState('Saved locally')
   const [flash, setFlash] = useState('')
   const [error, setError] = useState('')
-  const [modal, show] = useState<'handoff' | 'preview' | null>(null)
+  const [modal, show] = useState<'handoff' | 'preview' | 'keys' | null>(null)
   const [overview, showOverview] = useState(false)
   const [batch, setBatch] = useState(false)
   const [choices, setChoices] = useState<Selection>({})
   const [selection, choose] = useState<string[]>([])
   const [intro, setIntro] = useState(() => localStorage.getItem('airfold.intro') !== 'done')
+  const [help, setHelp] = useState(false)
+  const [introOpen, setIntroOpen] = useState(true)
+  const [undo, setUndo] = useState<Partial<Day> | null>(null)
+  useEffect(() => {
+    if (!undo) return
+    const timer = setTimeout(() => setUndo(null), 8000)
+    return () => clearTimeout(timer)
+  }, [undo])
   const request = batch ? choices : { [date]: selection }
   const count = Object.values(request).flat().length
   const [busy, setBusy] = useState(false),
@@ -440,6 +476,19 @@ function Studio({ initial }: { initial: Data }) {
   const [titleCount, , smsCount] = limits(day, settings)
   const previous = days[shift(date, -1)]
   const fail = (e: unknown) => setError(friendly(e))
+  const previousDay = previous ? dateLabel(previous.date, { weekday: 'long' }) : ''
+  const previousTimes = previous
+    ? ([0, 1, 3] as const)
+        .map(
+          (i) => `${shortNames[i]} ${when(previous.times[platforms[i]], settings.zone, 'no time')}`,
+        )
+        .join(' · ')
+    : ''
+  const sameAsPrevious =
+    !!previous &&
+    JSON.stringify(previous.times) === JSON.stringify(day.times) &&
+    previous.emailFooter === day.emailFooter &&
+    previous.footerOff === day.footerOff
   const pending = useRef(0)
   const unsaved = useRef(new Set<string>())
   useEffect(() => {
@@ -487,9 +536,29 @@ function Studio({ initial }: { initial: Data }) {
       persist({ ...entry, exported: { ...entry.exported, ...Object.fromEntries(signatures) } })
     }
   }
+  // Marks everything the last export contained as posted, for when staff post a whole batch.
+  function publishAll(sent: Selection) {
+    for (const [key, names] of Object.entries(sent)) {
+      const entry = latest.current[key]
+      if (!entry) continue
+      const marks = outputs(entry, settings)
+        .filter((item) => names.includes(item.name) && item.exported)
+        .map((item) => [item.name, item.signature])
+      if (marks.length)
+        persist({ ...entry, completed: { ...entry.completed, ...Object.fromEntries(marks) } })
+    }
+  }
+  // Each tab's fields feed one destination most, so the preview follows the tab.
+  function pickTab(next: number) {
+    if (next === tab) return
+    setTab(next)
+    setIndex([0, 4, 5][next] ?? 0)
+    setIntroOpen(false)
+  }
   function go(next: string) {
     if (!/^\d{4}-\d\d-\d\d$/.test(next) || next < '1001-01-01' || next > '9998-12-31') return
     panel.current?.scrollTo(0, 0)
+    setUndo(null)
     select(next)
     api.select(next).catch(fail)
   }
@@ -503,16 +572,25 @@ function Studio({ initial }: { initial: Data }) {
   }
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (!e.metaKey || modal) return
+      if (!e.metaKey || (modal && e.key !== '/')) return
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
       const key = e.key.toLowerCase()
       if (page === 'Planner' && !typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault()
         go(shift(date, e.key === 'ArrowLeft' ? -1 : 1))
+      } else if (e.key === '/') {
+        e.preventDefault()
+        show(modal === 'keys' ? null : 'keys')
       } else if (key === 'e' && !e.shiftKey) {
         e.preventDefault()
         handoff()
-      } else if (page === 'Planner' && key === 'c' && e.shiftKey && o.body) {
+      } else if (
+        page === 'Planner' &&
+        key === 'c' &&
+        e.shiftKey &&
+        o.body &&
+        day.description.trim()
+      ) {
         e.preventDefault()
         api
           .copy(o.body)
@@ -577,7 +655,7 @@ function Studio({ initial }: { initial: Data }) {
     try {
       const done = await api.export(request)
       if (done) stamp(request)
-      success(done)
+      success(done && { ...done, request })
       api.exportFolder().then(setFolder).catch(fail)
     } catch (e) {
       fail(e)
@@ -599,6 +677,19 @@ function Studio({ initial }: { initial: Data }) {
       </button>
     </div>
   )
+  // Items in the last export that staff have not been marked as posting yet.
+  const unpublished = exported
+    ? Object.entries(exported.request).reduce((sum, [key, names]) => {
+        const entry = days[key]
+        if (!entry) return sum
+        return (
+          sum +
+          outputs(entry, settings).filter(
+            (item) => names.includes(item.name) && item.exported && !item.done,
+          ).length
+        )
+      }, 0)
+    : 0
   const heading = dateLabel(date, {
     weekday: 'long',
     month: 'long',
@@ -658,8 +749,8 @@ function Studio({ initial }: { initial: Data }) {
                   : 'empty'
           const label = {
             published: 'All published',
-            ready: 'All 6 ready',
-            partial: `${count} of 6 ready`,
+            ready: 'All 6 posts ready',
+            partial: `${count} of 6 posts ready`,
             empty: 'No entry',
           }[state]
           return (
@@ -705,18 +796,21 @@ function Studio({ initial }: { initial: Data }) {
             <CalendarCheck2 size={16} />
             Week
           </span>
-          <b>{daysReady}/7 days ready</b>
+          <b data-zero={!daysReady}>{daysReady}/7 days ready</b>
         </div>
         <div className="meter">
           {progress.map((r) => (
-            <span key={r.key} title={`${r.key} · ${r.ready} of 6 ready`}>
+            <span
+              key={r.key}
+              title={`${dateLabel(r.key, { weekday: 'short', month: 'short', day: 'numeric' })} · ${r.ready} of 6 posts ready`}
+            >
               <span style={{ width: `${(100 * r.ready) / 6}%` }} />
             </span>
           ))}
         </div>
         <div className="row between">
           <small>
-            {totalReady}/{maxOutputs} items ready
+            {totalReady}/{maxOutputs} posts ready
           </small>
           <small>{totalDone} published</small>
         </div>
@@ -731,18 +825,30 @@ function Studio({ initial }: { initial: Data }) {
           Airfold
         </div>
         <div className="workspace row">
-          <Building2 size={17} />
-          LCBC Church
-          <span className="sep" aria-hidden="true">
-            /
-          </span>
           <span className="row">
             <Mark />
             {settings.series}
           </span>
+          <small className="church">LCBC Church</small>
         </div>
         <PageLinks page={page} open={open} />
-        {page !== 'Planner' && <span className="simBadge">Practice mode</span>}
+        <span
+          className="simBadge"
+          title="Practice mode: nothing is published from Airfold. Staff post from the handoff."
+        >
+          <span>
+            Practice<span className="long"> mode</span>
+          </span>
+        </span>
+        <button
+          type="button"
+          className="keys"
+          title="Keyboard shortcuts (⌘/)"
+          aria-label="Keyboard shortcuts"
+          onClick={() => show('keys')}
+        >
+          <Keyboard size={17} />
+        </button>
         <span className="save" aria-live="polite">
           {flash ? (
             <>
@@ -762,6 +868,7 @@ function Studio({ initial }: { initial: Data }) {
           type="button"
           className={waiting ? 'primary' : 'primary quiet'}
           title="Staff handoff (⌘E)"
+          aria-label={`Staff handoff, ${waiting} waiting`}
           onClick={handoff}
         >
           <FolderOutput size={17} />
@@ -780,6 +887,7 @@ function Studio({ initial }: { initial: Data }) {
           settings={settings}
           saved={saving === 'Saved locally'}
           rail={rail}
+          handoff={handoff}
           edit={(key) => {
             go(key)
             open('Planner')
@@ -791,20 +899,15 @@ function Studio({ initial }: { initial: Data }) {
           <section className="editor">
             {!modal && alert}
             {intro && !Object.keys(days).length && (
-              <div className="intro" role="note">
-                <div className="row between">
+              <details
+                className="intro"
+                open={introOpen}
+                onToggle={(e) => setIntroOpen(e.currentTarget.open)}
+              >
+                <summary>
                   <h2>How a day works</h2>
-                  <button
-                    type="button"
-                    className="inline"
-                    onClick={() => {
-                      localStorage.setItem('airfold.intro', 'done')
-                      setIntro(false)
-                    }}
-                  >
-                    Got it
-                  </button>
-                </div>
+                  <ChevronDown size={16} />
+                </summary>
                 <ol>
                   <li>
                     <b>Details</b> — the title, description, vertical video and email thumbnail.
@@ -822,11 +925,22 @@ function Studio({ initial }: { initial: Data }) {
                     published once it is posted.
                   </li>
                 </ol>
-                <small>
-                  The preview on the right shows each destination. Use the ? beside a destination
-                  for posting steps.
-                </small>
-              </div>
+                <div className="row between">
+                  <small>
+                    The preview follows the tab you’re on. Press ⌘/ for keyboard shortcuts.
+                  </small>
+                  <button
+                    type="button"
+                    className="inline"
+                    onClick={() => {
+                      localStorage.setItem('airfold.intro', 'done')
+                      setIntro(false)
+                    }}
+                  >
+                    Don’t show again
+                  </button>
+                </div>
+              </details>
             )}
             <div className="editorHead">
               <div className="row between dayHeading">
@@ -858,16 +972,36 @@ function Studio({ initial }: { initial: Data }) {
                   {ready.length === 6 ? 'Ready' : days[date] ? 'Draft' : 'Empty'}
                 </span>
               </div>
-              <div className="tabs" role="tablist" aria-label="Day sections">
+              <div
+                className="tabs"
+                role="tablist"
+                aria-label="Day sections"
+                onKeyDown={(e) => {
+                  const moves: Record<string, number> = {
+                    ArrowRight: (tab + 1) % 3,
+                    ArrowLeft: (tab + 2) % 3,
+                    Home: 0,
+                    End: 2,
+                  }
+                  const next = moves[e.key]
+                  if (next === undefined) return
+                  e.preventDefault()
+                  pickTab(next)
+                  document.getElementById(`tab-${next}`)?.focus()
+                }}
+              >
                 {tabs.map((label, i) => {
                   const Icon = [FileText, BookOpen, Link2][i] ?? FileText
                   return (
                     <button
                       type="button"
                       role="tab"
+                      id={`tab-${i}`}
+                      aria-controls="tabpanel"
                       aria-selected={tab === i}
+                      tabIndex={tab === i ? 0 : -1}
                       key={label}
-                      onClick={() => setTab(i)}
+                      onClick={() => pickTab(i)}
                     >
                       <Icon size={16} />
                       {label}
@@ -877,7 +1011,13 @@ function Studio({ initial }: { initial: Data }) {
                 <span style={{ transform: `translateX(${tab * 100}%)` }} />
               </div>
             </div>
-            <div key={date + tab} className="form enter" role="tabpanel">
+            <div
+              key={date + tab}
+              id="tabpanel"
+              aria-labelledby={`tab-${tab}`}
+              className="form enter"
+              role="tabpanel"
+            >
               {tab === 0 ? (
                 <>
                   {field(
@@ -895,7 +1035,10 @@ function Studio({ initial }: { initial: Data }) {
                     'Write a short introduction for today’s episode…',
                     5,
                     <small data-over={smsCount && smsCount.used > smsLimit}>
-                      {day.description.length} characters · SMS {smsCount?.used ?? 0}/{smsLimit}
+                      {day.description.length} characters ·{' '}
+                      {(smsCount?.used ?? 0) <= smsLimit
+                        ? `${smsLimit - (smsCount?.used ?? 0)} left for the text message`
+                        : `text message ${(smsCount?.used ?? 0) - smsLimit} over`}
                     </small>,
                   )}
                   <div>
@@ -933,7 +1076,13 @@ function Studio({ initial }: { initial: Data }) {
                 <>
                   {field('passage', 'Passage', 'e.g. Psalm 46:10')}
                   {field('scripture', 'Scripture', 'Text for the verse image', 3)}
-                  {field('prayer', 'Prayer', 'Write today’s prayer…', 3)}
+                  {field(
+                    'prayer',
+                    'Prayer',
+                    'Write today’s prayer…',
+                    3,
+                    <small>Shows as Reflection in Rock</small>,
+                  )}
                   {media('photo')}
                   {field('credit', 'Photo credit', 'Photographer and source')}
                 </>
@@ -944,32 +1093,54 @@ function Studio({ initial }: { initial: Data }) {
                     'YouTube Short link',
                     'https://youtu.be/…',
                     0,
-                    <small>Add once the Short is live · used in Email & SMS</small>,
+                    day.youtube.trim() && !youtubeLink(day.youtube.trim()) ? (
+                      <small className="warn">
+                        Not a YouTube link · paste the Short’s share link
+                      </small>
+                    ) : (
+                      <small>Add once the Short is live · used in Email & SMS</small>
+                    ),
                   )}
                   <label className="field" htmlFor="emailFooter">
                     <span>
                       Email & SMS footer
-                      {day.emailFooter.trim() ? (
+                      {day.footerOff || day.emailFooter.trim() ? (
                         <button
                           type="button"
                           className="inline"
-                          onClick={() => change({ emailFooter: '' })}
+                          onClick={() => change({ emailFooter: '', footerOff: false })}
                         >
-                          Reset to series default
+                          {day.footerOff ? 'Use series default' : 'Reset to series default'}
                         </button>
                       ) : (
-                        <small>Series default</small>
+                        <span className="row">
+                          <small>Series default</small>
+                          <button
+                            type="button"
+                            className="inline"
+                            onClick={() => change({ emailFooter: '', footerOff: true })}
+                          >
+                            No footer today
+                          </button>
+                        </span>
                       )}
                     </span>
                     <textarea
                       id="emailFooter"
                       rows={2}
-                      value={day.emailFooter || settings.email}
-                      onChange={(e) =>
-                        change({
-                          emailFooter: e.target.value === settings.email ? '' : e.target.value,
-                        })
-                      }
+                      placeholder="No footer today"
+                      value={day.footerOff ? '' : day.emailFooter || settings.email}
+                      onChange={(e) => {
+                        const value = e.target.value
+                        change(
+                          value.trim()
+                            ? {
+                                footerOff: false,
+                                emailFooter: value === settings.email ? '' : value,
+                              }
+                            : { footerOff: true, emailFooter: '' },
+                        )
+                      }}
                     />
                   </label>
                   {field(
@@ -979,21 +1150,49 @@ function Studio({ initial }: { initial: Data }) {
                     0,
                     <small>The synced video for Daily Experience’s Spotlight</small>,
                   )}
-                  <div className="row between">
+                  <div>
                     <h2 className="label">Publish times · {zone}</h2>
-                    {previous && (
-                      <button
-                        type="button"
-                        className="inline"
-                        onClick={() =>
-                          change({
-                            times: { ...previous.times },
-                            emailFooter: previous.emailFooter,
-                          })
-                        }
-                      >
-                        Copy times and footer from {dateLabel(previous.date, { weekday: 'long' })}
-                      </button>
+                    {undo ? (
+                      <div className="copyRow row between" role="status">
+                        <small className="copyNote">Copied {previousDay}’s times and footer</small>
+                        <button
+                          type="button"
+                          className="inline"
+                          onClick={() => {
+                            change(undo)
+                            setUndo(null)
+                          }}
+                        >
+                          Undo
+                        </button>
+                      </div>
+                    ) : (
+                      previous &&
+                      !sameAsPrevious && (
+                        <div className="copyRow row between">
+                          <small className="copyNote">
+                            {previousDay}: {previousTimes}
+                          </small>
+                          <button
+                            type="button"
+                            className="inline"
+                            onClick={() => {
+                              setUndo({
+                                times: day.times,
+                                emailFooter: day.emailFooter,
+                                footerOff: day.footerOff,
+                              })
+                              change({
+                                times: { ...previous.times },
+                                emailFooter: previous.emailFooter,
+                                footerOff: previous.footerOff,
+                              })
+                            }}
+                          >
+                            Use {previousDay}’s times and footer
+                          </button>
+                        </div>
+                      )
                     )}
                   </div>
                   {([0, 1, 3] as const).map((i) => {
@@ -1005,6 +1204,7 @@ function Studio({ initial }: { initial: Data }) {
                         <input
                           type="time"
                           value={day.times[name] ?? ''}
+                          aria-label={`${name} publish time, ${zone}`}
                           onChange={(e) => {
                             const times = { ...day.times }
                             if (e.target.value) times[name] = e.target.value
@@ -1012,6 +1212,7 @@ function Studio({ initial }: { initial: Data }) {
                             change({ times })
                           }}
                         />
+                        <small className="zone">{zoneShort(settings.zone)}</small>
                       </label>
                     )
                   })}
@@ -1028,12 +1229,22 @@ function Studio({ initial }: { initial: Data }) {
                 }}
               >
                 <ListChecks size={17} />
-                <span>{ready.length} of 6 ready</span>
+                <span>{ready.length} of 6 posts ready</span>
                 <ChevronRight size={14} />
               </button>
-              <button type="button" title="Next day (⌘→)" onClick={() => go(shift(date, 1))}>
-                Next day <ArrowRight size={16} />
-              </button>
+              <div className="row dayNav">
+                <button
+                  type="button"
+                  title="Previous day (⌘←)"
+                  aria-label="Previous day"
+                  onClick={() => go(shift(date, -1))}
+                >
+                  <ArrowLeft size={16} />
+                </button>
+                <button type="button" title="Next day (⌘→)" onClick={() => go(shift(date, 1))}>
+                  Next day <ArrowRight size={16} />
+                </button>
+              </div>
             </footer>
           </section>
           <section ref={panel} className="preview">
@@ -1081,8 +1292,8 @@ function Studio({ initial }: { initial: Data }) {
                 </p>
                 <div className="totals">
                   {[
-                    [ready.filter((item) => !item.done).length, 'Ready'],
-                    [list.filter((item) => !item.done && item.missing.length).length, 'Blocked'],
+                    [ready.filter((item) => !item.done).length, 'To hand off'],
+                    [list.filter((item) => !item.done && item.missing.length).length, 'Needs work'],
                     [confirmed, 'Published'],
                   ].map(([num, label]) => (
                     <div key={label}>
@@ -1108,13 +1319,13 @@ function Studio({ initial }: { initial: Data }) {
                         {item.done
                           ? 'Published'
                           : item.missing.length
-                            ? `Needs ${item.missing.join(', ')}`
+                            ? needText(item.missing)
                             : item.exported
                               ? 'Exported · Mark published once posted'
                               : 'Ready for handoff'}
                       </small>
                     </span>
-                    <b>{when(day.times[item.name], settings.zone, 'Date only')}</b>
+                    <b>{when(day.times[item.name], settings.zone)}</b>
                     <ChevronRight size={14} />
                   </button>
                 ))}
@@ -1135,24 +1346,35 @@ function Studio({ initial }: { initial: Data }) {
                       }}
                     >
                       <PlatformIcon index={i} />
-                      {index === i && <span>{name}</span>}
+                      <span>{shortNames[i]}</span>
                     </button>
                   ))}
                 </div>
                 <div className="row between platformName">
                   <span className="row">
                     <strong>{o.name}</strong>
-                    <Guide index={index} name={o.name} />
+                    <button
+                      type="button"
+                      className="help"
+                      aria-expanded={help}
+                      aria-controls="steps"
+                      title={help ? 'Hide posting steps' : `How to post to ${o.name}`}
+                      aria-label={`How to post to ${o.name}`}
+                      onClick={() => setHelp(!help)}
+                    >
+                      <CircleHelp size={16} />
+                    </button>
                   </span>
                   <small>
                     <Clock3 size={13} />
                     {when(day.times[o.name], settings.zone)}
                   </small>
                 </div>
+                {help && <Steps index={index} name={o.name} />}
                 {preview}
                 <div className="needs">
                   {o.missing.length
-                    ? `Needs ${o.missing.join(', ')}`
+                    ? needText(o.missing)
                     : o.done
                       ? 'Published by staff'
                       : o.exported
@@ -1173,7 +1395,13 @@ function Studio({ initial }: { initial: Data }) {
         }}
       >
         <div className="row between">
-          <h2>{modal === 'preview' ? o.name : 'Staff handoff'}</h2>
+          <h2>
+            {modal === 'preview'
+              ? o.name
+              : modal === 'keys'
+                ? 'Keyboard shortcuts'
+                : 'Staff handoff'}
+          </h2>
           <button type="button" disabled={busy} title="Close" onClick={() => show(null)}>
             <X />
           </button>
@@ -1181,6 +1409,17 @@ function Studio({ initial }: { initial: Data }) {
         {alert}
         {modal === 'preview' ? (
           preview
+        ) : modal === 'keys' ? (
+          <dl className="shortcuts">
+            {shortcuts.map(([keys, what]) => (
+              <div key={keys} className="shortcut">
+                <dt>
+                  <kbd>{keys}</kbd>
+                </dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
         ) : (
           <>
             <div className="scope row">
@@ -1207,168 +1446,205 @@ function Studio({ initial }: { initial: Data }) {
                 Multiple dates
               </button>
             </div>
-            {batch ? (
-              <Batch
-                date={date}
-                days={days}
-                settings={settings}
-                selection={choices}
-                busy={busy}
-                update={(next) => {
-                  success(false)
-                  setChoices(next)
-                }}
-              />
-            ) : (
-              <>
-                <p>
-                  {dateLabel(date)} · {zone}
-                </p>
-                <p>
-                  Export writes copy, media and a checklist to a folder on this Mac. Mark each
-                  destination published once staff have posted it.
-                </p>
-                {list.map((item, i) => (
-                  <div key={item.name} className="option row">
-                    <label className="row">
-                      <input
-                        type="checkbox"
-                        disabled={busy || !!item.missing.length}
-                        checked={selection.includes(item.name)}
-                        onChange={(e) => {
-                          success(false)
-                          choose(
-                            e.target.checked
-                              ? [...selection, item.name]
-                              : selection.filter((n) => n !== item.name),
-                          )
-                        }}
-                      />
-                      <PlatformIcon index={i} />
-                      <span>
-                        <strong>{item.name}</strong>
-                        <small>
-                          {item.missing.length
-                            ? `Needs ${item.missing.join(', ')}`
-                            : item.done
-                              ? 'Published'
-                              : item.exported
-                                ? `Exported · ${when(day.times[item.name], settings.zone)}`
-                                : when(day.times[item.name], settings.zone, 'Ready')}
-                        </small>
-                      </span>
-                    </label>
-                    {item.missing.length ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => {
-                          panel.current?.scrollTo(0, 0)
-                          setIndex(i)
-                          showOverview(false)
-                          setTab(
-                            item.missing.some(
-                              (x) =>
-                                [
-                                  'Title',
-                                  'Description',
-                                  'Caption',
-                                  'Vertical video',
-                                  'Email thumbnail',
-                                ].includes(x) || x.startsWith('Title under'),
-                            )
-                              ? 0
-                              : item.missing.some((x) =>
-                                    ['Publish time', 'YouTube link', 'Wistia video name'].includes(
-                                      x,
-                                    ),
-                                  )
-                                ? 2
-                                : 1,
-                          )
-                          open('Planner')
-                          show(null)
-                        }}
-                      >
-                        Edit
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busy || (!item.done && !item.exported)}
-                        title={
-                          item.done || item.exported ? undefined : 'Export this destination first'
-                        }
-                        aria-pressed={item.done}
-                        onClick={() =>
-                          change({
-                            completed: {
-                              ...day.completed,
-                              [item.name]: item.done ? undefined : item.signature,
-                            },
-                          })
-                        }
-                      >
-                        {item.done ? (
-                          <>
-                            <Check size={15} />
-                            Published
-                          </>
-                        ) : (
-                          'Mark published'
-                        )}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-            {exported ? (
-              <div className="sent" role="status">
-                <CircleCheck size={20} />
-                <div className="sentText">
-                  <strong>
-                    Exported {exported.count} {exported.count === 1 ? 'item' : 'items'}
-                  </strong>
-                  <small>{exported.folder}</small>
-                  <small>Next: once staff post each one, mark it published here.</small>
-                </div>
-                <button type="button" className="secondary" onClick={() => api.revealExport()}>
-                  Show in Finder
-                </button>
-              </div>
-            ) : (
-              <small className="destination row">
-                <FolderOpen size={15} />
-                {folder ? `Saves to ${folder}` : 'You’ll choose a folder the first time'}
-                <button
-                  type="button"
-                  className="inline"
-                  disabled={busy}
-                  onClick={() => api.chooseExportFolder().then((path) => path && setFolder(path))}
-                >
-                  {folder ? 'Change' : 'Choose now'}
-                </button>
-              </small>
-            )}
-            <button
-              type="button"
-              className="primary export"
-              disabled={busy || !count || saving !== 'Saved locally'}
-              onClick={send}
-            >
-              {busy ? (
-                <>
-                  <LoaderCircle className="spin" />
-                  Copying files…
-                </>
+            <div className="dialogBody">
+              {batch ? (
+                <Batch
+                  date={date}
+                  days={days}
+                  settings={settings}
+                  selection={choices}
+                  busy={busy}
+                  update={(next) => {
+                    success(false)
+                    setChoices(next)
+                  }}
+                />
               ) : (
                 <>
-                  <FolderOutput size={18} />
-                  {exported ? `Export again (${count})` : `Export selected (${count})`}
+                  <p>
+                    {dateLabel(date)} · {zone}
+                  </p>
+                  <p>
+                    Export writes copy, media and a checklist to a folder on this Mac. Mark each
+                    destination published once staff have posted it.
+                  </p>
+                  {list.map((item, i) => (
+                    <div key={item.name} className="option row">
+                      <label className="row">
+                        <input
+                          type="checkbox"
+                          disabled={busy || !!item.missing.length}
+                          checked={selection.includes(item.name)}
+                          onChange={(e) => {
+                            success(false)
+                            choose(
+                              e.target.checked
+                                ? [...selection, item.name]
+                                : selection.filter((n) => n !== item.name),
+                            )
+                          }}
+                        />
+                        <PlatformIcon index={i} />
+                        <span>
+                          <strong>{item.name}</strong>
+                          <small>
+                            {item.missing.length
+                              ? needText(item.missing)
+                              : item.done
+                                ? 'Published'
+                                : item.exported
+                                  ? `Exported · ${when(day.times[item.name], settings.zone)}`
+                                  : when(day.times[item.name], settings.zone, 'Ready')}
+                          </small>
+                        </span>
+                      </label>
+                      {item.missing.length ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            panel.current?.scrollTo(0, 0)
+                            setIndex(i)
+                            showOverview(false)
+                            setTab(
+                              item.missing.some(
+                                (x) =>
+                                  [
+                                    'Title',
+                                    'Description',
+                                    'Caption',
+                                    'Vertical video',
+                                    'Email thumbnail',
+                                  ].includes(x) || x.startsWith('Title under'),
+                              )
+                                ? 0
+                                : item.missing.some((x) =>
+                                      [
+                                        'Publish time',
+                                        'YouTube link',
+                                        'Wistia video name',
+                                      ].includes(x),
+                                    )
+                                  ? 2
+                                  : 1,
+                            )
+                            open('Planner')
+                            show(null)
+                          }}
+                        >
+                          Edit
+                        </button>
+                      ) : !item.done && !item.exported ? (
+                        <small className="later">Not exported yet</small>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={item.done}
+                          onClick={() =>
+                            change({
+                              completed: {
+                                ...day.completed,
+                                [item.name]: item.done ? undefined : item.signature,
+                              },
+                            })
+                          }
+                        >
+                          {item.done ? (
+                            <>
+                              <Check size={15} />
+                              Published
+                            </>
+                          ) : (
+                            'Mark published'
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </>
               )}
-            </button>
+            </div>
+            <div className="dialogFoot">
+              {exported ? (
+                <div className="sent" role="status">
+                  <CircleCheck size={20} />
+                  <div className="sentText">
+                    <strong>
+                      Exported {exported.count} {exported.count === 1 ? 'item' : 'items'}
+                    </strong>
+                    <small>{exported.folder}</small>
+                    <small>
+                      {unpublished
+                        ? 'Next: once staff have posted them, mark them published.'
+                        : 'Everything in this export is marked published.'}
+                    </small>
+                  </div>
+                  <button type="button" className="secondary" onClick={() => api.revealExport()}>
+                    Show in Finder
+                  </button>
+                </div>
+              ) : (
+                <small className="destination row">
+                  <FolderOpen size={15} />
+                  {folder ? `Saves to ${folder}` : 'You’ll choose a folder the first time'}
+                  <button
+                    type="button"
+                    className="inline"
+                    disabled={busy}
+                    onClick={() => api.chooseExportFolder().then((path) => path && setFolder(path))}
+                  >
+                    {folder ? 'Change' : 'Choose now'}
+                  </button>
+                </small>
+              )}
+              <div className="row dialogActions">
+                {exported && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || !count || saving !== 'Saved locally'}
+                    onClick={send}
+                  >
+                    <FolderOutput size={17} />
+                    Export again ({count})
+                  </button>
+                )}
+                {exported && unpublished ? (
+                  <button
+                    type="button"
+                    className="primary export"
+                    onClick={() => publishAll(exported.request)}
+                  >
+                    <CheckCheck size={18} />
+                    Mark all published ({unpublished})
+                  </button>
+                ) : exported ? (
+                  <button type="button" className="primary export" onClick={() => show(null)}>
+                    Done
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary export"
+                    disabled={busy || !count || saving !== 'Saved locally'}
+                    onClick={send}
+                  >
+                    {busy ? (
+                      <>
+                        <LoaderCircle className="spin" />
+                        Copying files…
+                      </>
+                    ) : (
+                      <>
+                        <FolderOutput size={18} />
+                        Export selected ({count})
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
           </>
         )}
       </dialog>

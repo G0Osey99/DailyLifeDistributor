@@ -45,7 +45,9 @@ export function Batch({
   const needs = new Map<string, string[]>()
   for (const row of rows)
     for (const o of row.items)
-      for (const item of o.missing) {
+      for (const missing of o.missing) {
+        // Publish times belong to one destination, so name it.
+        const item = missing === 'Publish time' ? `${o.name} publish time` : missing
         const list = needs.get(item) ?? []
         if (!list.includes(compact(row.key))) list.push(compact(row.key))
         needs.set(item, list)
@@ -104,7 +106,7 @@ export function Batch({
             <label className="row">
               <input
                 type="checkbox"
-                aria-label={`Select ${key}`}
+                aria-label={`Select ${dateLabel(key, { weekday: 'long', month: 'long', day: 'numeric' })}`}
                 disabled={!ready.length && !selected.length}
                 checked={selected.length > 0}
                 ref={(node) => {
@@ -125,7 +127,7 @@ export function Batch({
             </label>
             {platforms.map((name, i) => {
               const o = items[i]
-              const label = `${key} · ${name}`
+              const label = `${dateLabel(key, { weekday: 'long', month: 'long', day: 'numeric' })} · ${name}`
               if (!o || o.missing.length)
                 return (
                   <span
@@ -161,19 +163,21 @@ export function Batch({
         ))}
       </div>
       {needs.size > 0 && (
-        <ul className="needsList">
-          {[...needs].slice(0, 4).map(([item, list]) => (
-            <li key={item} className="need">
-              <Minus size={13} />
-              <span>
-                <b>{item}</b> missing · {list.join(', ')}
-              </span>
-            </li>
-          ))}
-          {needs.size > 4 && (
-            <li className="need">and {needs.size - 4} more · open a date to see everything</li>
-          )}
-        </ul>
+        <details className="needsBox">
+          <summary>
+            {needs.size} {needs.size === 1 ? 'thing' : 'things'} missing this week · Show
+          </summary>
+          <ul className="needsList">
+            {[...needs].map(([item, list]) => (
+              <li key={item} className="need">
+                <Minus size={13} />
+                <span>
+                  <b>{item}</b> missing · {list.join(', ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       <div className="chosen">
         {keys.length ? (
@@ -184,7 +188,8 @@ export function Batch({
               title={`Remove ${key}`}
               onClick={() => apply({ [key]: [] })}
             >
-              {compact(key)} · {selection[key]?.length}
+              {compact(key)} · {selection[key]?.length}{' '}
+              {selection[key]?.length === 1 ? 'post' : 'posts'}
               <X size={12} />
             </button>
           ))
@@ -193,8 +198,8 @@ export function Batch({
         )}
       </div>
       <small>
-        {keys.length} {keys.length === 1 ? 'date' : 'dates'} selected · {full} fully ready ·{' '}
-        {partly} partly ready this week
+        {keys.length} {keys.length === 1 ? 'date' : 'dates'} selected · This week: {full}{' '}
+        {full === 1 ? 'date' : 'dates'} fully ready, {partly} partly ready
       </small>
     </fieldset>
   )

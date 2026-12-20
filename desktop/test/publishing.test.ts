@@ -492,6 +492,20 @@ it('keeps Rock outages and expired logins to the affected destination', async ()
   expect(queue.connected('rock-daily')).toBe(true)
   expect(find(queue, 'youtube').state).toBe('scheduled')
 })
+it('runs other samples when YouTube is disabled for the series', async () => {
+  const db = open(':memory:', { migrate: true, clock: () => now })
+  clean.push(() => db.close())
+  const off = structuredClone(series)
+  off.destinations.youtube.enabled = false
+  saveSeries(db, off)
+  const { queue, command } = publishing(db, off)
+  for (const d of ['wistia', 'vista', 'rock-daily']) queue.connect(d, true)
+  await command(sample('wistia'))
+  await command(sample('vista'))
+  await command(sample('rock-daily'))
+  finish(queue)
+  expect(queue.board().jobs.map((j) => j.state)).toEqual(['scheduled', 'scheduled', 'processed'])
+})
 it('checks Rock content and uses Planner values without waiting', async () => {
   const { command } = fixture()
   const day = {

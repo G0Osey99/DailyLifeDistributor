@@ -13,7 +13,7 @@ import {
   type Plan,
   scenariosFor,
 } from './types.js'
-import { prepareFile, samplePlan } from './video.js'
+import { prepareFile, sampleDate, samplePlan } from './video.js'
 import { vista, vistaPlan } from './vista.js'
 import { wistia, wistiaPlan } from './wistia.js'
 import { youtube, youtubePlan } from './youtube.js'
@@ -54,7 +54,7 @@ export function publishing(db: Db, series: Series) {
         break
       case 'sample': {
         const need = dependencies[cmd.destination]
-        const date = samplePlan(series, db.clock(), youtubePlan).date
+        const date = sampleDate(series, db.clock())
         if (need && !upstream(cmd.destination, date, true))
           throw Error(`Run a ${need.label} sample first. This sample uses its result.`)
         const slot = (slotFor as Partial<Record<Destination, 'photo' | 'thumbnail'>>)[

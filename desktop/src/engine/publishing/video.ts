@@ -58,6 +58,13 @@ export async function prepareFile(
     upstream,
   )
 }
+export function sampleDate(series: Series, now: Date) {
+  return Temporal.Instant.fromEpochMilliseconds(now.getTime())
+    .toZonedDateTimeISO(series.timezone)
+    .add({ days: 1 })
+    .toPlainDate()
+    .toString()
+}
 export function samplePlan(
   series: Series,
   now: Date,
@@ -65,11 +72,7 @@ export function samplePlan(
   slot: Slot = 'video',
   upstream = false,
 ) {
-  const date = Temporal.Instant.fromEpochMilliseconds(now.getTime())
-    .toZonedDateTimeISO(series.timezone)
-    .add({ days: 1 })
-    .toPlainDate()
-    .toString()
+  const date = sampleDate(series, now)
   const day = blank(date, preset(series))
   day.title = 'A moment to pause'
   day.description = 'Take a quiet minute before you start the day.'

@@ -151,8 +151,11 @@ export function publishing(db: Db, series: Series) {
       case 'enqueue':
         queue.enqueue(await plans(cmd.destination, cmd.dates), cmd.scenario)
         break
-      case 'ship':
-        return { ...queue.board(), shipped: { date: cmd.date, results: await ship(cmd.date) } }
+      case 'ship': {
+        // Ship first, so the board returned includes the runs it just queued or retried.
+        const results = await ship(cmd.date)
+        return { ...queue.board(), shipped: { date: cmd.date, results } }
+      }
       default:
         queue.control(cmd.id, cmd.type)
     }

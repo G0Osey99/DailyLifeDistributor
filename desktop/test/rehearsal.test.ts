@@ -91,6 +91,12 @@ it('ships a day everywhere, waits where it must, and finds everything when shipp
   day(dir, db)
   const shipped = await command({ type: 'ship', date })
   expect(origins(shipped)).toEqual(destinations.map((d) => [d, 'created']))
+  // The reply's board already holds the runs it queued.
+  expect(
+    real(shipped)
+      .map((j) => j.destination)
+      .toSorted(),
+  ).toEqual([...destinations].toSorted())
   // Regression: while two uploads hold both slots, the Rock runs already show what they wait for.
   queue.tick()
   const early = queue.board().jobs
@@ -178,6 +184,7 @@ it('ships again after a cancelled upstream run and retries what failed', async (
     ['rock-daily', 'found'],
     ['rock-email', 'retried'],
   ])
+  expect(real(again).find((j) => j.destination === 'rock-email')?.state).toBe('queued')
   finish(queue)
   const jobs = real(queue.board())
   const fresh = jobs.find((j) => j.destination === 'youtube' && j.state === 'scheduled')

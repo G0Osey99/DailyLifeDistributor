@@ -41,20 +41,37 @@
   },
   "templates": {
     "youtube": {
+      "title": "{{title}}",
+      "description": "{{shortsDescription}}",
       "footer": "Share this daily devotional with someone to encourage and give them hope today!"
     },
     "vista": {
+      "caption": "{{captionWithFooter}}",
       "footer": "Share this daily devotional with someone to encourage and give them hope today!"
     },
     "spotify": {
+      "title": "{{title}}",
+      "description": "{{descriptionWithFooter}}",
       "footer": ""
     },
     "rock-daily": {
+      "parentTitle": "Daily Life {{monthDayLong}}",
+      "reflectionTitle": "{{monthDayShort}}",
+      "reflectionContent": "{{prayer}}",
       "reflectionPublicTitle": "Pause & Pray",
       "reflectionPromptTitle": "Personal Reflection",
       "reflectionPrompt": "What is your takeaway for today?",
+      "vistaTitle": "{{passage}}",
+      "vistaContent": "{{verse}}",
       "vistaTagline": "Verse",
+      "spotlightTitle": "{{title}}",
       "spotlightTagline": "Watch"
+    },
+    "rock-email": {
+      "title": "Daily Life {{longDate}}",
+      "message": "{{descriptionWithFooter}}",
+      "sms": "{{descriptionWithFooter}}",
+      "footer": "Here is today's Daily Life:"
     }
   },
   "times": {

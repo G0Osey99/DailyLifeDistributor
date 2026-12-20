@@ -29,6 +29,7 @@ import {
   Plus,
   Share2,
   SlidersHorizontal,
+  Sparkles,
   ThumbsUp,
   Video,
   X,
@@ -39,6 +40,7 @@ import { Mark, PlatformIcon } from './art.js'
 import { Batch, type Selection } from './batch.js'
 import {
   type Asset,
+  approve,
   blank,
   type Day,
   dateLabel,
@@ -47,6 +49,7 @@ import {
   outputs,
   platforms,
   type Slot,
+  settle,
   shift,
   smsLimit,
   titleLimit,
@@ -59,6 +62,105 @@ import type {} from './preload.js'
 import { type Page, PageLinks, Publishing } from './publishing.js'
 
 const api = window.studio
+
+/** Claude title ideas from the pasted transcript, and the D6 approval of the exact title. */
+function Titles({
+  day,
+  change,
+  fail,
+}: {
+  day: Day
+  change: (patch: Partial<Day>) => void
+  fail: (e: unknown) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const title = day.title.trim()
+  const approved = Boolean(day.approved && day.approved.title === title)
+  async function suggest(refresh: boolean) {
+    setBusy(true)
+    try {
+      change({ suggestions: await api.titles(day.transcript, refresh) })
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="titles">
+      <div className="row between">
+        <span className="row">
+          {approved ? (
+            <>
+              <CircleCheck size={16} className="titleOk" /> Title approved
+            </>
+          ) : title ? (
+            'Title not approved yet'
+          ) : (
+            'Write a title, or get ideas from the transcript'
+          )}
+        </span>
+        <button
+          type="button"
+          disabled={!title || approved}
+          onClick={() => {
+            try {
+              change(approve(day))
+            } catch (e) {
+              fail(e)
+            }
+          }}
+        >
+          <Check size={16} /> Approve title
+        </button>
+      </div>
+      <details>
+        <summary>
+          <span className="row">
+            <Sparkles size={16} />
+            Title ideas from the transcript
+          </span>
+          <ChevronDown size={16} />
+        </summary>
+        <label className="field" htmlFor="transcript">
+          <span>Transcript</span>
+          <textarea
+            id="transcript"
+            rows={4}
+            value={day.transcript}
+            placeholder="Paste the episode transcript"
+            onChange={(e) => change({ transcript: e.target.value })}
+          />
+        </label>
+        <div className="row">
+          <button
+            type="button"
+            disabled={busy || !day.transcript.trim()}
+            onClick={() => suggest(day.suggestions.length > 0)}
+          >
+            {busy ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+            {day.suggestions.length ? 'New ideas' : 'Suggest titles'}
+          </button>
+        </div>
+        {day.suggestions.length > 0 && (
+          <ul className="suggestions">
+            {day.suggestions.map((s) => (
+              <li key={s}>
+                <button
+                  type="button"
+                  aria-pressed={s === title}
+                  onClick={() => change({ title: s })}
+                >
+                  {s}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </div>
+  )
+}
 type Data = Awaited<ReturnType<typeof api.load>>
 type Sent = { folder: string; count: number; request: Selection }
 const tabs = ['Details', 'Devotional', 'Links & timing']
@@ -282,7 +384,7 @@ function Preview({
   const [playing, setPlaying] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const empty = !file || file.offline || error
-  const sms = [o.body, day.youtube.trim()].filter(Boolean).join('\n\n')
+  const sms = [o.sms, day.youtube.trim()].filter(Boolean).join('\n\n')
   return (
     <div className="previewContent enter">
       {index === 1 ? (
@@ -378,7 +480,9 @@ function Preview({
             <dl className="facts">
               <div className="fact">
                 <dt>Sends as</dt>
-                <dd>Rock draft · SMS mirrors the email</dd>
+                <dd>
+                  Rock draft · {o.sms === o.body ? 'SMS mirrors the email' : 'SMS has its own text'}
+                </dd>
               </div>
               <div className="fact">
                 <dt>YouTube link</dt>
@@ -390,7 +494,7 @@ function Preview({
                 SMS · {sms.length}/{smsLimit}
                 {sms.length > smsLimit && ` · sends as ${Math.ceil(sms.length / 153)} texts`}
               </small>
-              <p className="bubble">{sms || 'The text message mirrors the email.'}</p>
+              <p className="bubble">{sms || 'The text message is empty.'}</p>
             </div>
           </>
         ) : (
@@ -523,7 +627,8 @@ function Studio({ initial }: { initial: Data }) {
       })
   }
   function change(patch: Partial<Day>) {
-    persist({ ...(latest.current[date] ?? day), ...patch })
+    // D6: any edit away from the approved title clears the approval for good.
+    persist(settle({ ...(latest.current[date] ?? day), ...patch }))
   }
   // Records what each export contained, so staff can only mark published what they exported.
   function stamp(sent: Selection) {
@@ -1029,6 +1134,7 @@ function Studio({ initial }: { initial: Data }) {
                       {titleCount?.used ?? 0}/{titleLimit}
                     </small>,
                   )}
+                  <Titles day={day} change={change} fail={fail} />
                   {field(
                     'description',
                     'Description',

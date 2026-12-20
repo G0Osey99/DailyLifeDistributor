@@ -1,5 +1,6 @@
 import { type Day, outputs, preset, youtubeLink } from '../../editor/day.js'
 import type { Series } from '../config.js'
+import { type TemplateSets, texts } from '../templates.js'
 import {
   type Destination,
   dependencies,
@@ -53,6 +54,12 @@ export function rockEmailPlan(
   const copy = copyFor(series, day, 'rock-email', upstream)
   checkFile(file)
   const link = day.youtube.trim()
+  const mail = texts(
+    series.templates as TemplateSets,
+    'rock-email',
+    day,
+    day.footerOff ? '' : day.emailFooter.trim() || undefined,
+  )
   const needs: Destination | undefined = youtubeLink(link) ? undefined : 'youtube'
   return {
     destination: 'rock-email',
@@ -71,8 +78,8 @@ export function rockEmailPlan(
         Title: copy.heading,
         StartDateTime: `${day.date}T00:00:00`,
         AttributeValues: {
-          EmailMessage: copy.body,
-          SMSMessage: copy.body,
+          EmailMessage: mail.message,
+          SMSMessage: mail.sms,
           YouTubeLink: needs ? later['rock-email'] : link,
           Thumbnail: file.name,
           Sent: 'No',
@@ -93,7 +100,7 @@ export function rockDailyPlan(
   checkFile(file)
   const media = day.wistia.trim()
   const needs: Destination | undefined = media ? undefined : 'wistia'
-  const text = series.templates['rock-daily'] ?? {}
+  const text = texts(series.templates as TemplateSets, 'rock-daily', day)
   const { settings } = series.destinations['rock-daily']
   return {
     destination: 'rock-daily',
@@ -112,8 +119,8 @@ export function rockDailyPlan(
           {
             name: 'Reflection',
             ContentChannelId: 'sim-rock-reflection',
-            Title: day.title.trim(),
-            Content: day.prayer.trim(),
+            Title: text.reflectionTitle,
+            Content: text.reflectionContent,
             AttributeValues: {
               PublicTitle: text.reflectionPublicTitle ?? '',
               PromptTitle: text.reflectionPromptTitle ?? '',
@@ -123,8 +130,8 @@ export function rockDailyPlan(
           {
             name: 'Vista',
             ContentChannelId: 'sim-rock-vista',
-            Title: day.passage.trim(),
-            Content: day.scripture.trim(),
+            Title: text.vistaTitle,
+            Content: text.vistaContent,
             AttributeValues: {
               Tagline: text.vistaTagline ?? '',
               BackgroundImage: file.name,
@@ -135,7 +142,7 @@ export function rockDailyPlan(
           {
             name: 'Spotlight',
             ContentChannelId: 'sim-rock-spotlight',
-            Title: day.title.trim(),
+            Title: text.spotlightTitle,
             AttributeValues: {
               Tagline: text.spotlightTagline ?? '',
               VideoOrientation: settings.spotlightOrientation,

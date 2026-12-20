@@ -53,6 +53,19 @@ try {
     }
   }
   await page.locator('#description').fill('Where do you find stillness?')
+  // D6: approving the title, then editing it, clears the approval.
+  await click('Approve title')
+  await page.getByText('Title approved', { exact: true }).waitFor()
+  await page.locator('#title').fill('A quieter morning 7?')
+  await page.getByText('Title not approved yet', { exact: true }).waitFor()
+  await page.locator('#title').fill('A quieter morning 7')
+  await page.getByText('Title not approved yet', { exact: true }).waitFor()
+  await click('Approve title')
+  await page.getByText('Title ideas from the transcript').click()
+  await page.locator('#transcript').fill('Be still and know.')
+  await button('Suggest titles').waitFor()
+  if (process.env.DLD_SCREENSHOT)
+    await page.screenshot({ path: `${process.env.DLD_SCREENSHOT}.titles.png` })
   await page.locator('.media').getByText('Vertical video', { exact: true }).click()
   await page.locator('.previewContent video').evaluate((v) => v.play())
   await page.getByText('Email thumbnail', { exact: true }).click()

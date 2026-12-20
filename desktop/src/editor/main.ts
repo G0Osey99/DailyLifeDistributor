@@ -7,6 +7,8 @@ import example from '../../examples/daily-life.series.json' with { type: 'json' 
 import { parseSeries } from '../engine/config.js'
 import { getSeries, getSetting, openStore, saveSeries, setSetting } from '../engine/db/index.js'
 import { publishing } from '../engine/publishing/service.js'
+import { KeychainSecrets } from '../engine/secrets.js'
+import { claudeClient, suggestTitles } from '../engine/titles.js'
 import { outputs, platforms, preset, slots } from './day.js'
 import { attach, extensions, loadDays, packet, resolveFile, saveDay } from './store.js'
 
@@ -73,6 +75,17 @@ else
       return result
     })
     ipcMain.handle('board', () => simulator.queue.board())
+    const keychain = new KeychainSecrets()
+    ipcMain.handle('titles', async (_, transcript, refresh) => {
+      const result = await suggestTitles(
+        db,
+        series,
+        z.string().max(200_000).parse(transcript),
+        () => claudeClient(() => keychain.get('anthropic.api_key')),
+        z.boolean().parse(refresh),
+      )
+      return result.titles
+    })
     ipcMain.handle('load', () => ({
       days: loadDays(db, series.id),
       settings,

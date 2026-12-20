@@ -656,6 +656,34 @@ summary {
 details .field {
   margin: 16px 0;
 }
+.titles {
+  display: grid;
+  gap: 4px;
+  margin-top: -12px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.titleOk {
+  color: #0d786f;
+}
+.suggestions {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.suggestions button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: white;
+}
+.suggestions button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
 .time input {
   margin-left: auto;
 }

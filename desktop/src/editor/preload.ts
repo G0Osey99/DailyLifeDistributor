@@ -15,6 +15,8 @@ const api = {
   load: (): Promise<{ days: Record<string, Day>; settings: Preset; last?: string }> =>
     ipcRenderer.invoke('load'),
   save: (day: Day): Promise<void> => ipcRenderer.invoke('save', day),
+  titles: (transcript: string, refresh: boolean): Promise<string[]> =>
+    ipcRenderer.invoke('titles', transcript, refresh),
   select: (date: string) => ipcRenderer.invoke('select', date),
   attach: (slot: Slot, file?: File): Promise<Asset | undefined> =>
     ipcRenderer.invoke('attach', slot, file ? webUtils.getPathForFile(file) : undefined),

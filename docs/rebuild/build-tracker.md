@@ -1,15 +1,17 @@
 # Rebuild — Build Tracker
 
+> **LCBC scope update after step 1.2.** See the [revised roadmap](lcbc-roadmap.md) before continuing. Use manual date entry on one Mac and staff handoffs where an approved API is unavailable. The Excel planner and browser automation steps below are historical. Revise the remaining prompts before running them.
+
 One row per step of `docs/rebuild/build-guide.md`. Each session fills in its own row (guide 1.3 rule 9).
 
 | Step | Name | Status | PR | Log |
 |---|---|---|---|---|
 | 1.1 | Desktop scaffold, `dld doctor`, CI | done (Your check passed 2026-10-14) | [#117](https://github.com/G0Osey99/DailyLifeDistributor/pull/117) | [step-1.1](build-log/step-1.1.md) |
 | 1.2 | Series config, store, task states, secrets | done (Your check passed 2026-10-14) | [#118](https://github.com/G0Osey99/DailyLifeDistributor/pull/118) | [step-1.2](build-log/step-1.2.md) |
-| 1.3 | Planner: dates, spreadsheet, media, `dld plan` | not started | | |
-| 1.4 | Runner, connector interface, HTTP, `dld ship` | not started | | |
+| 1.3 | Manual day editor, media, previews and handoff | implemented locally, awaiting staff review | | [step-1.3](build-log/step-1.3.md) |
+| 1.4 | Shared queue, Publishing and Connections | implemented locally, simulation only | | [step-1.4](build-log/step-1.4.md) |
 | 1.5 | Titles and text templates | not started | | |
-| 1.6 | YouTube and Wistia connectors | not started | | |
+| 1.6 | YouTube and Wistia connectors | Both simulations implemented, real connectors deferred | | [YouTube](build-log/step-1.4.md) · [Wistia](build-log/step-1.6.md) |
 | 1.7 | Vista Social connector | not started | | |
 | 1.8 | Rock REST client and Rock Email / SMS | not started | | |
 | 1.9 | Rock Daily Experience and stock photos | not started | | |

@@ -9,8 +9,11 @@ import {
   commandSchema,
   type Destination,
   dependencies,
+  type Job,
+  labels,
   outputIndex,
   type Plan,
+  reached,
   type ShipResult,
   scenariosFor,
 } from './types.js'
@@ -55,6 +58,9 @@ export function publishing(db: Db, series: Series) {
       const day = days[date]
       if (!day) throw Error(`${date} has no saved entry.`)
       try {
+        // Staff already posted this by hand; a second post would be a duplicate.
+        if (outputs(day, preset(series))[outputIndex[destination]]?.done)
+          throw Error('Published by staff.')
         built.push(
           await prepareFile(
             db,
@@ -84,13 +90,20 @@ export function publishing(db: Db, series: Series) {
     }
     return built
   }
+  /** What a run would send: a failed run is retried only while this still matches the entry. */
+  const sends = (p: Plan | Job) =>
+    JSON.stringify([p.title, p.schedule, p.publishAt, p.needs, p.file, p.request])
+  const changed = (job: Job) =>
+    `The entry changed after this run reached ${labels[job.destination]}. Change it back to retry, or finish it there by hand.`
   /**
    * Ships one date everywhere, upstream destinations first so Rock can wait on them. Work that
-   * is queued, running or done is found, not repeated; a failed run is retried; anything not
-   * ready is skipped with its reason. Running it again never posts twice.
+   * is queued, running or done is found, not repeated; a failed run is retried, or replaced when
+   * the entry changed and nothing reached the destination; anything not ready is skipped with
+   * its reason. Running it again never posts twice.
    */
   async function ship(date: string): Promise<ShipResult[]> {
     const order: Destination[] = ['youtube', 'wistia', 'vista', 'rock-daily', 'rock-email']
+    const day = loadDays(db, series.id)[date]
     const results: ShipResult[] = []
     for (const destination of order) {
       const skip = (reason: string) => results.push({ destination, origin: 'skipped', reason })
@@ -107,21 +120,57 @@ export function publishing(db: Db, series: Series) {
         results.push({ destination, origin: 'found' })
         continue
       }
-      if (last?.state === 'failed') {
-        queue.control(last.id, 'retry')
-        results.push({ destination, origin: 'retried', reason: last.message })
+      // Guide D6: a day ships only with an approved Shorts title.
+      if (destination === 'youtube' && day && day.approved?.title !== day.title.trim()) {
+        skip('Approve the title in Planner first.')
         continue
       }
+      let fresh: Plan | undefined
       try {
-        queue.enqueue(await plans(destination, [date]), 'normal')
-        results.push({ destination, origin: 'created' })
+        ;[fresh] = await plans(destination, [date])
       } catch (e) {
         skip((e instanceof Error ? e.message : 'Not ready.').replace(`${date} · `, ''))
+        continue
       }
+      if (!fresh) continue
+      if (last?.state === 'failed') {
+        if (sends(last) === sends(fresh)) {
+          queue.control(last.id, 'retry')
+          results.push({ destination, origin: 'retried', reason: last.message })
+          continue
+        }
+        if (reached(last)) {
+          skip(changed(last))
+          continue
+        }
+        queue.control(last.id, 'cancel')
+      }
+      queue.enqueue([fresh], 'normal')
+      results.push({
+        destination,
+        origin: 'created',
+        ...(last?.state === 'failed'
+          ? { reason: 'Replaced the failed run: the entry changed.' }
+          : {}),
+      })
     }
     return results
   }
-  async function command(raw: unknown) {
+  /** A manual retry sends the stored plan, so it must still match the entry. */
+  async function retry(id: string) {
+    const job = queue.get(id)
+    if (job && !job.sample && job.state === 'failed') {
+      const [fresh] = await plans(job.destination, [job.date])
+      if (fresh && sends(job) !== sends(fresh))
+        throw Error(
+          reached(job)
+            ? changed(job)
+            : 'The entry changed since this run was planned. Use Ship to all to send the new version.',
+        )
+    }
+    queue.control(id, 'retry')
+  }
+  async function run(raw: unknown) {
     const cmd: Command = commandSchema.parse(raw)
     if ('scenario' in cmd && !scenariosFor(cmd.destination).includes(cmd.scenario))
       throw Error('That practice problem does not apply to this destination.')
@@ -156,10 +205,20 @@ export function publishing(db: Db, series: Series) {
         const results = await ship(cmd.date)
         return { ...queue.board(), shipped: { date: cmd.date, results } }
       }
+      case 'retry':
+        await retry(cmd.id)
+        break
       default:
         queue.control(cmd.id, cmd.type)
     }
     return queue.board()
+  }
+  // Commands run one at a time, so two ships of one date can't both find nothing and enqueue.
+  let chain: Promise<unknown> = Promise.resolve()
+  function command(raw: unknown) {
+    const next = chain.then(() => run(raw))
+    chain = next.catch(() => undefined)
+    return next
   }
   return { queue, command }
 }

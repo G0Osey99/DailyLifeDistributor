@@ -23,6 +23,7 @@ import {
   destinations,
   type Job,
   outputIndex,
+  reached,
   type Scenario,
   scenariosFor,
 } from '../engine/publishing/types.js'
@@ -265,7 +266,8 @@ function JobRow({
             {connected ? 'Retry' : 'Reconnect and retry'}
           </button>
         )}
-        {job.state !== 'cancelled' && (
+        {/* A real run that reached its destination stays until Pull (step 3.1) can remove it. */}
+        {job.state !== 'cancelled' && (job.sample || !reached(job)) && (
           <button type="button" disabled={busy} onClick={() => run({ type: 'cancel', id: job.id })}>
             <X size={15} />
             {job.state === 'scheduled'
@@ -282,7 +284,7 @@ function JobRow({
           <small>{percent}%</small>
         </div>
       )}
-      {job.message && <p role="alert">{job.message}</p>}
+      {job.message && <p role="status">{job.message}</p>}
       <details>
         <summary>
           {job.scenario !== 'normal' && `${scenariosLabel[job.scenario]} · `}
@@ -295,7 +297,7 @@ function JobRow({
           {bytes(job.file.size)}
         </p>
         {job.publishAt && Date.parse(job.publishAt) <= Date.parse(job.started) && (
-          <p role="alert">This time had already passed when the run started. Practice only.</p>
+          <p>This time had already passed when the run started. Practice only.</p>
         )}
         {job.publishAt && <p>Publishes {instant(job.publishAt, zone)}</p>}
         {job.profiles && (
@@ -357,7 +359,7 @@ export function Publishing({
   const [board, setBoard] = useState<Board>({ connections: {}, jobs: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [selected, select] = useState<string[]>([])
+  const [picked, select] = useState<string[]>([])
   const [scenario, pick] = useState<Scenario>('normal')
   const [anchor, move] = useState(date)
   const [filter, filterBy] = useState('All')
@@ -438,6 +440,8 @@ export function Publishing({
     return { key, reason, heading: copy?.heading }
   })
   const eligible = rows.filter((r) => !r.reason).map((r) => r.key)
+  // A date that stopped being eligible (Ship to all just queued it, say) drops out of the batch.
+  const selected = picked.filter((d) => eligible.includes(d))
   const groups: Record<string, Job[]> = {
     All: jobs,
     Active: jobs.filter((j) => j.state === 'queued' || j.state === 'running'),
@@ -451,7 +455,8 @@ export function Publishing({
   const uploading = jobs.filter((j) => j.state === 'running')
   const waiting = jobs.filter((j) => j.state === 'queued')
   async function cancelAll() {
-    for (const job of [...waiting, ...uploading]) await run({ type: 'cancel', id: job.id })
+    for (const job of [...waiting, ...uploading].filter((j) => j.sample || !reached(j)))
+      await run({ type: 'cancel', id: job.id })
   }
   const jobRow = (job: Job) => (
     <JobRow

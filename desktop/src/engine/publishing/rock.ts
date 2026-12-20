@@ -9,6 +9,7 @@ import {
   type Plan,
   SimulatedAuthError,
   type SimulationConnector,
+  span,
 } from './types.js'
 
 // Local practice only. Rock's REST paths, attribute keys and channel ids below are placeholders
@@ -41,7 +42,16 @@ function copyFor(
   return copy
 }
 function checkFile(file: Plan['file']) {
-  if (!(file.size > 0)) throw Error('Check the image file.')
+  if (!(file.size > 0 && file.width > 0 && file.height > 0)) throw Error('Check the image file.')
+}
+/** Rock gets the plain watch link, whichever form was typed (no /shorts/, youtu.be or tracking). */
+function watchUrl(link: string) {
+  const u = new URL(link)
+  const id =
+    u.hostname === 'youtu.be'
+      ? u.pathname.slice(1)
+      : (u.searchParams.get('v') ?? u.pathname.match(/^\/shorts\/([^/]+)/)?.[1])
+  return `https://www.youtube.com/watch?v=${id}`
 }
 
 export function rockEmailPlan(
@@ -53,14 +63,16 @@ export function rockEmailPlan(
 ): Plan {
   const copy = copyFor(series, day, 'rock-email', upstream)
   checkFile(file)
-  const link = day.youtube.trim()
+  const typed = day.youtube.trim()
+  const link = youtubeLink(typed) ? watchUrl(typed) : typed
   const mail = texts(
     series.templates as TemplateSets,
     'rock-email',
     day,
     day.footerOff ? '' : day.emailFooter.trim() || undefined,
   )
-  const needs: Destination | undefined = youtubeLink(link) ? undefined : 'youtube'
+  const needs: Destination | undefined = youtubeLink(typed) ? undefined : 'youtube'
+  const wait = series.waits['youtube.url']
   return {
     destination: 'rock-email',
     date: day.date,
@@ -69,6 +81,7 @@ export function rockEmailPlan(
     title: copy.heading,
     schedule: copy.schedule,
     ...(needs ? { needs } : {}),
+    ...(wait ? { wait } : {}),
     request: {
       method: 'POST',
       path: '/api/ContentChannelItems',
@@ -99,7 +112,14 @@ export function rockDailyPlan(
   const copy = copyFor(series, day, 'rock-daily', upstream)
   checkFile(file)
   const media = day.wistia.trim()
+  // A typed name must be this date's video; another date's result is never substituted.
+  const stamp = day.date.slice(2).replaceAll('-', '')
+  if (media && !media.includes(stamp))
+    throw Error(
+      `“${media}” isn’t this date’s Wistia video. Expected “${series.destinations.wistia.mediaName.replaceAll('YYMMDD', stamp)}”.`,
+    )
   const needs: Destination | undefined = media ? undefined : 'wistia'
+  const wait = series.waits['rock.mediaSynced']
   const text = texts(series.templates as TemplateSets, 'rock-daily', day)
   const { settings } = series.destinations['rock-daily']
   return {
@@ -110,6 +130,7 @@ export function rockDailyPlan(
     title: copy.heading,
     schedule: copy.schedule,
     ...(needs ? { needs } : {}),
+    ...(wait ? { wait } : {}),
     request: {
       method: 'POST',
       path: '/api/ContentChannelItems',
@@ -258,6 +279,12 @@ function advanceEmail(job: Job) {
 }
 
 const children = ['Reflection', 'Vista', 'Spotlight']
+/** The Wistia media Spotlight uses: the synced upstream video, or the name typed in Planner. */
+function spotlightMedia(job: Job) {
+  if (job.upstream) return job.link ?? ''
+  const body = job.request.body as { children: { AttributeValues: { MediaElement?: unknown } }[] }
+  return String(body.children[2]?.AttributeValues.MediaElement ?? '')
+}
 function advanceDaily(job: Job) {
   const folder = 'Rock media'
   if (job.phase === 'Start' || job.phase === 'Recovering') {
@@ -276,8 +303,13 @@ function advanceDaily(job: Job) {
     job.polls = (job.polls ?? 0) + 1
     // Rock picks up Wistia media on its own schedule; an upload receipt alone proves nothing.
     const needed = job.scenario === 'delayed' && job.attempts === 1 ? 6 : 2
+    const poll = job.wait?.pollS ?? 300
     if (job.polls < needed) {
-      job.log.push(`GET ${folder} · ${name} not synced yet · next check in 5 min`)
+      if (job.wait && job.polls * poll > job.wait.capS)
+        throw Error(
+          `Rock hadn’t picked up ${name} after ${span(job.wait.capS)}. Check the video in Wistia and Rock, then retry.`,
+        )
+      job.log.push(`GET ${folder} · ${name} not synced yet · next check in ${span(poll)}`)
       return 'waiting'
     }
     job.link = name
@@ -304,13 +336,14 @@ function advanceDaily(job: Job) {
     if (next === 'Spotlight' && dropped(job, next)) return
     job.items.push({ name: next, id: itemId(job, next) })
     job.log.push(
-      `POST /api/ContentChannelItems · ${next} · ${itemId(job, next)}${next === 'Spotlight' ? ` · media ${job.link ?? ''}` : ''}`,
+      `POST /api/ContentChannelItems · ${next} · ${itemId(job, next)}${next === 'Spotlight' ? ` · media ${spotlightMedia(job)}` : ''}`,
     )
     return
   }
   if (job.phase !== 'Verifying') throw Error('Invalid simulation checkpoint.')
   const names = job.items?.map((i) => i.name) ?? []
-  if (names.length !== 4 || new Set(names).size !== 4 || (!job.link && job.upstream))
+  const media = spotlightMedia(job)
+  if (names.length !== 4 || new Set(names).size !== 4 || !media || media === later['rock-daily'])
     throw Error('The practice Daily Experience did not match. Check it in Rock before retrying.')
   job.result = job.items?.find((i) => i.name === 'Parent')?.id
   job.log.push('GET Parent and 3 children · titles, links and Spotlight media confirmed')
@@ -319,4 +352,8 @@ function advanceDaily(job: Job) {
 }
 
 export const rockEmail: SimulationConnector = { destination: 'rock-email', advance: advanceEmail }
-export const rockDaily: SimulationConnector = { destination: 'rock-daily', advance: advanceDaily }
+export const rockDaily: SimulationConnector = {
+  destination: 'rock-daily',
+  advance: advanceDaily,
+  polling: (job) => job.phase === 'Waiting for Rock sync',
+}

@@ -7,18 +7,17 @@ export type SummaryRow = {
   destination: Destination
   state: Job['state'] | 'not run'
   phase: string
-  /** The id, link or item the destination returned. */
-  link: string
+  /** The id the destination returned: video, media, posts or Rock item. */
+  result: string
   origin?: ShipResult['origin']
   reason?: string
-  /** Seconds from queueing to the final state; undefined while it runs. */
+  /** Seconds from queueing (or the latest manual retry) to the final state; undefined while it runs. */
   seconds?: number
   attempts: number
   retries: number
   waits: string[]
 }
 
-const retryLine = /· retry \d+ of \d+$/
 /** One row per destination for a date's newest real run, from board order; samples never count. */
 export function summary(jobs: Job[], date: string, shipped?: ShipResult[]): SummaryRow[] {
   return destinations.map((destination) => {
@@ -31,7 +30,7 @@ export function summary(jobs: Job[], date: string, shipped?: ShipResult[]): Summ
         destination,
         state: 'not run',
         phase: '',
-        link: '',
+        result: '',
         attempts: 0,
         retries: 0,
         waits: [],
@@ -46,12 +45,15 @@ export function summary(jobs: Job[], date: string, shipped?: ShipResult[]): Summ
       destination,
       state: job.state,
       phase: job.phase,
-      link: job.link ?? job.result ?? '',
+      result: job.result ?? '',
       seconds: job.finished
-        ? Math.max(0, Math.round((Date.parse(job.finished) - Date.parse(job.started)) / 1000))
+        ? Math.max(
+            0,
+            Math.round((Date.parse(job.finished) - Date.parse(job.requeued ?? job.started)) / 1000),
+          )
         : undefined,
       attempts: job.attempts,
-      retries: job.log.filter((l) => retryLine.test(l)).length,
+      retries: job.recovered ?? 0,
       waits,
       ...extra,
     }

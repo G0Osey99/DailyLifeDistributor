@@ -111,7 +111,7 @@ export function limits(d: Day, p: Preset) {
     { label: 'Instagram caption', used: list[3]?.body.length ?? 0, max: 2200 },
     {
       label: 'SMS',
-      used: (list[5]?.body.length ?? 0) + (link ? link.length + 2 : 0),
+      used: (list[5]?.sms.length ?? 0) + (link ? link.length + 2 : 0),
       max: smsLimit,
     },
   ]
@@ -133,14 +133,14 @@ export function outputs(d: Day, p: Preset) {
     desc = d.description.trim(),
     caption = d.caption.trim() || desc
   const join = (...parts: string[]) => parts.filter(Boolean).join('\n\n')
-  // A broken series template shows up as a missing item instead of breaking the editor.
-  const problems: string[] = []
-  const text = (destination: string, footer?: string) => {
+  // A broken series template shows up as a missing item on its own destination only.
+  const problems = new Map<string, string>()
+  const text = (destination: string, footer?: string): Record<string, string> => {
     try {
       return texts(p.templates, destination, d, footer)
     } catch (e) {
-      problems.push(e instanceof Error ? e.message : 'Template error')
-      return {} as Record<string, string>
+      problems.set(destination, e instanceof Error ? e.message : 'Template error')
+      return {}
     }
   }
   const yt = text('youtube'),
@@ -155,11 +155,14 @@ export function outputs(d: Day, p: Preset) {
     files: Slot[],
     required: Record<string, unknown>,
     action: string,
+    template?: string,
+    sms = '',
   ) => {
     const name = platforms[i] as (typeof platforms)[number]
     const time = d.times[name]
+    const broken = template && problems.get(template)
     const missing = [
-      ...problems,
+      ...(broken ? [broken] : []),
       ...Object.entries(required)
         .filter(([, v]) => !v)
         .map(([k]) => k),
@@ -178,11 +181,14 @@ export function outputs(d: Day, p: Preset) {
       action,
       schedule,
       ...files.map((k) => d[k]?.id),
+      // Only an SMS that differs from the body, so existing signatures stay valid.
+      ...(sms && sms !== body ? [sms] : []),
     ])
     return {
       name,
       heading,
       body,
+      sms,
       files,
       missing,
       schedule,
@@ -204,6 +210,7 @@ export function outputs(d: Day, p: Preset) {
         [`Title under ${titleLimit} characters`]: title.length <= titleLimit,
       },
       `Schedule a Short${d.tags.trim() ? ` · Tags: ${d.tags.trim()}` : ''}`,
+      'youtube',
     ),
     make(
       1,
@@ -212,6 +219,7 @@ export function outputs(d: Day, p: Preset) {
       ['video'],
       { Title: title, Description: desc },
       'Schedule a video episode',
+      'spotify',
     ),
     make(
       2,
@@ -228,6 +236,7 @@ export function outputs(d: Day, p: Preset) {
       ['video'],
       { Caption: caption },
       'Schedule one post for both profiles',
+      'vista',
     ),
     make(
       4,
@@ -247,6 +256,7 @@ export function outputs(d: Day, p: Preset) {
         'Wistia video name': d.wistia.trim(),
       },
       'In Rock, add the Daily Experience with its Reflection, Vista and Spotlight sections',
+      'rock-daily',
     ),
     make(
       5,
@@ -254,7 +264,9 @@ export function outputs(d: Day, p: Preset) {
       mail.message ?? '',
       ['thumbnail'],
       { Description: desc, 'YouTube link': youtubeLink(d.youtube.trim()) },
-      `Save as a Rock draft · SMS mirrors the email · YouTube: ${d.youtube || 'waiting on the Short'}`,
+      `Save as a Rock draft · ${mail.sms === mail.message ? 'SMS mirrors the email' : 'SMS has its own text'} · YouTube: ${d.youtube || 'waiting on the Short'}`,
+      'rock-email',
+      mail.sms ?? '',
     ),
   ]
 }

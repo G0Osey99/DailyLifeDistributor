@@ -93,6 +93,7 @@ async function writeDay(db: Db, folder: string, { day, selected }: Delivery) {
         o.heading,
         '',
         o.body,
+        ...(o.sms && o.sms !== o.body ? ['', 'SMS', o.sms] : []),
       ].join('\n'),
     )
   }

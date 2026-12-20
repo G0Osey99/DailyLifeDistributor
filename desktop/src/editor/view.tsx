@@ -384,7 +384,7 @@ function Preview({
   const [playing, setPlaying] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const empty = !file || file.offline || error
-  const sms = [o.body, day.youtube.trim()].filter(Boolean).join('\n\n')
+  const sms = [o.sms, day.youtube.trim()].filter(Boolean).join('\n\n')
   return (
     <div className="previewContent enter">
       {index === 1 ? (
@@ -480,7 +480,9 @@ function Preview({
             <dl className="facts">
               <div className="fact">
                 <dt>Sends as</dt>
-                <dd>Rock draft · SMS mirrors the email</dd>
+                <dd>
+                  Rock draft · {o.sms === o.body ? 'SMS mirrors the email' : 'SMS has its own text'}
+                </dd>
               </div>
               <div className="fact">
                 <dt>YouTube link</dt>
@@ -492,7 +494,7 @@ function Preview({
                 SMS · {sms.length}/{smsLimit}
                 {sms.length > smsLimit && ` · sends as ${Math.ceil(sms.length / 153)} texts`}
               </small>
-              <p className="bubble">{sms || 'The text message mirrors the email.'}</p>
+              <p className="bubble">{sms || 'The text message is empty.'}</p>
             </div>
           </>
         ) : (

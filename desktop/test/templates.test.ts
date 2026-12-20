@@ -112,10 +112,22 @@ it('fills the six outputs with the legacy text', () => {
     /^Merry Christmas/,
   )
 })
-it('shows a broken series template as a missing item instead of throwing', () => {
+it('shows a broken series template as a missing item on its own destination only', () => {
   const broken = { ...settings, templates: { youtube: { description: '{{oops}}' } } }
-  const [youtube] = outputs(day(), broken)
+  const [youtube, ...rest] = outputs(day(), broken)
   expect(youtube?.missing[0]).toContain('{{oops}}')
+  for (const o of rest) expect(o.missing.join()).not.toContain('{{oops}}')
+})
+it('carries a separate SMS template into the output and its signature', () => {
+  const own = {
+    ...settings,
+    templates: { ...settings.templates, 'rock-email': { sms: 'SMS tags: {{tags}}' } },
+  }
+  const email = outputs(day({ tags: 'a' }), own)[5]
+  expect(email?.sms).toBe('SMS tags: a')
+  expect(email?.action).toContain('SMS has its own text')
+  expect(outputs(day({ tags: 'b' }), own)[5]?.signature).not.toBe(email?.signature)
+  expect(outputs(day(), settings)[5]?.action).toContain('SMS mirrors the email')
 })
 it('sends the rendered Rock text in the simulated requests', () => {
   const file = {

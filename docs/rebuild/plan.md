@@ -3,6 +3,8 @@
 
 # Daily Life Distributor — Rebuild Plan
 
+> **LCBC scope update after step 1.2.** See the [revised roadmap](lcbc-roadmap.md) before continuing. Use manual date entry on one Mac and staff handoffs where an approved API is unavailable. The Excel planner and browser automation steps below are historical. Revise the remaining prompts before running them.
+
 2026-10-14 · Ryker
 
 Rebuild Daily Life Distributor as one desktop app and retire the hosted web app, the agent relay and the VPS. Use official APIs for YouTube, Wistia, Rock and Vista Social, and keep browser automation only for Spotify. Start with access: a Rock REST key and Vista Social's API add-on decide whether Spotify is the only browser automation left.

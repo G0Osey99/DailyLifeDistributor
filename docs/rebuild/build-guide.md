@@ -1,5 +1,7 @@
 # Daily Life Distributor Rebuild — Build Guide
 
+> **LCBC scope update after step 1.2.** See the [revised roadmap](lcbc-roadmap.md) before continuing. Use manual date entry on one Mac and staff handoffs where an approved API is unavailable. The Excel planner and browser automation steps below are historical. Revise the remaining prompts before running them.
+
 Written 2026-10-14. Builds the desktop app described in `docs/rebuild/plan.md` (a copy of the Claude Docs draft "Daily Life Distributor — Rebuild Plan") in the order of its roadmap. Target: a new TypeScript project in `desktop/` inside this repo. The Python app beside it keeps running until cutover.
 
 **The goal:** each day's devotional goes from three inputs (the vertical video, the email thumbnail, its spreadsheet row) to six destinations (YouTube Short, Spotify, Wistia, Vista Social for Instagram + Facebook, Rock Daily Experience, Rock Email/SMS) from one Mac app, with one approval per day and a browser only where no API exists.

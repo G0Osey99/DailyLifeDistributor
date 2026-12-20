@@ -38,6 +38,7 @@ function checkpoint(j: Job): Checkpoint {
     link,
     polls,
     items,
+    finished,
     log,
   } = j
   return {
@@ -57,6 +58,7 @@ function checkpoint(j: Job): Checkpoint {
     link,
     polls,
     items,
+    finished,
     log,
   }
 }
@@ -105,6 +107,10 @@ export class SimulationQueue {
     }
   }
   private save(job: Job, from: Job['state'] | null) {
+    if (from !== job.state)
+      job.finished = ['scheduled', 'processed', 'failed'].includes(job.state)
+        ? this.db.now()
+        : undefined
     this.db.run(
       'UPDATE simulation_jobs SET state=?, checkpoint=? WHERE id=? AND series_id=?',
       job.state,
@@ -244,6 +250,9 @@ export class SimulationQueue {
         const connector = this.connectors.get(job.destination)
         // Waiting for another destination or a remote sync holds no transfer slot.
         let slot = true
+        // With both slots busy, later rows still show their waits, but nothing else advances.
+        const full = advanced >= 2
+        const logged = job.log.length
         try {
           if (!connector) throw Error('Connector unavailable.')
           if (!this.resolve(job)) {
@@ -251,6 +260,10 @@ export class SimulationQueue {
             if (job.phase === waiting) continue
             job.phase = waiting
             job.log.push(`${waiting} · ${job.date}`)
+            slot = false
+          } else if (full) {
+            // Save only an upstream result attached just now.
+            if (job.log.length === logged) continue
             slot = false
           } else if (job.state === 'queued') {
             this.validate(job)
@@ -279,7 +292,7 @@ export class SimulationQueue {
         }
         this.save(job, row.state)
         changed = true
-        if (slot && ++advanced === 2) break
+        if (slot) advanced++
       }
       return changed
     })

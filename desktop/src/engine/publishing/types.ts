@@ -40,6 +40,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     scenario: z.enum(scenarios),
   }),
   z.strictObject({ type: z.literal('sample'), destination, scenario: z.enum(scenarios) }),
+  z.strictObject({ type: z.literal('ship'), date: z.iso.date() }),
   z.strictObject({ type: z.literal('cancel'), id: z.uuid() }),
   z.strictObject({ type: z.literal('retry'), id: z.uuid() }),
 ])
@@ -92,15 +93,25 @@ export type Checkpoint = {
   link?: string
   polls?: number
   items?: { name: string; id: string }[]
+  /** When the job reached scheduled, processed or failed. */
+  finished?: string
 }
 export type Job = Plan &
   Checkpoint & {
     id: string
     state: 'queued' | 'running' | 'failed' | 'processed' | 'scheduled' | 'cancelled'
   }
+/** What one Ship did per destination: queued a new run, found one, retried a failure, or skipped. */
+export type ShipResult = {
+  destination: Destination
+  origin: 'created' | 'found' | 'retried' | 'skipped'
+  reason?: string
+}
 export type Board = {
   connections: Partial<Record<Destination, { used: number; limit: number; connected: boolean }>>
   jobs: Job[]
+  /** Set only on the reply to a ship command. */
+  shipped?: { date: string; results: ShipResult[] }
 }
 export interface SimulationConnector {
   destination: Destination

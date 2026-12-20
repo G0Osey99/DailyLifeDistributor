@@ -69,7 +69,7 @@ export function describeSeries(
   series: Series,
   meta?: { updated_at: string; isDefault: boolean },
 ): string {
-  const cols = series.sheet.columns as Record<string, string | undefined>
+  const cols = (series.sheet?.columns ?? {}) as Record<string, string | undefined>
   const lines = [
     `${series.name} (${series.id})${meta?.isDefault ? ' · default' : ''} · ${series.timezone}`,
     '',
@@ -79,7 +79,10 @@ export function describeSeries(
         '',
         `videos ${series.media.videoExtensions.join(' ')} · thumbnails ${series.media.thumbnailExtensions.join(' ')}`,
       ],
-      ['sheet', `${series.sheet.path} · sheet ${series.sheet.sheetName}`],
+      [
+        'sheet',
+        series.sheet ? `${series.sheet.path} · sheet ${series.sheet.sheetName}` : 'manual entry',
+      ],
       ...Object.entries(cols).map(([k, v]) => ['', `${k} = ${v === TODO ? TODO : `"${v}"`}`]),
       [
         'titles',

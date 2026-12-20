@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 48 48">
+ <title>Airfold</title>
+ <rect x="1" y="1" width="46" height="46" rx="12" fill="#10363b"/>
+ <path d="M6 35 21 9h8L14 35Z" fill="#d4fa70"/>
+ <path d="M29 9 42 35H31L24 18Z" fill="#7fdacb"/>
+ <path d="M17 35 23 24h14L31 35Z" fill="#d4fa70"/>
+</svg>

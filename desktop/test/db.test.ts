@@ -56,13 +56,18 @@ describe('migrate', () => {
   it('creates every table and is idempotent', () => {
     const path = tempDbPath()
     const db = track(open(path))
-    expect(migrationStatus(db)).toMatchObject({ current: 0, latest: 1 })
-    expect(migrate(db).map((m) => m.name)).toEqual(['001_init'])
+    expect(migrationStatus(db)).toMatchObject({ current: 0, latest: 4 })
+    expect(migrate(db).map((m) => m.name)).toEqual([
+      '001_init',
+      '002_manual',
+      '003_simulation',
+      '004_processed',
+    ])
     expect(migrate(db)).toEqual([])
     db.close()
     const again = track(open(path, { migrate: true }))
     expect(migrate(again)).toEqual([])
-    expect(migrationStatus(again)).toMatchObject({ current: 1, latest: 1, pending: [] })
+    expect(migrationStatus(again)).toMatchObject({ current: 4, latest: 4, pending: [] })
     const tables = again
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .map((t) => t.name)
@@ -75,6 +80,7 @@ describe('migrate', () => {
       'schema_migrations',
       'series',
       'settings',
+      'simulation_jobs',
       'tasks',
     ])
   })
@@ -97,19 +103,38 @@ describe('migrate', () => {
     )
   })
 
+  it('keeps saved YouTube jobs when adding Wistia processing', () => {
+    const db = track(open(tempDbPath()))
+    migrate(db, loadMigrations().slice(0, 3))
+    saveSeries(db, exampleSeries())
+    db.run(
+      `INSERT INTO simulation_jobs VALUES ('existing','daily-life','youtube','2027-01-05',0,'running','{}','{"offset":512}')`,
+    )
+    migrate(db)
+    expect(db.one("SELECT * FROM simulation_jobs WHERE id='existing'")).toMatchObject({
+      state: 'running',
+      checkpoint: '{"offset":512}',
+    })
+    expect(() =>
+      db.run(
+        `INSERT INTO simulation_jobs VALUES ('duplicate','daily-life','youtube','2027-01-05',0,'queued','{}','{}')`,
+      ),
+    ).toThrow(/UNIQUE/)
+  })
+
   it('refuses a migration edited after it was applied, and a database newer than this dld', () => {
     const db = track(open(tempDbPath(), { migrate: true }))
     const migrations = loadMigrations()
     const edited = migrations.map((m) => ({ ...m, checksum: 'edited' }))
     expect(() => migrationStatus(db, edited)).toThrow(/001_init changed after it was applied/)
-    db.run("INSERT INTO schema_migrations VALUES (2, '002_future', 'x', 'x')")
+    db.run("INSERT INTO schema_migrations VALUES (5, '005_future', 'x', 'x')")
     expect(() => migrationStatus(db, migrations)).toThrow(
-      /schema 2 \(002_future\), newer than this dld \(1\)/,
+      /schema 5 \(005_future\), newer than this dld \(4\)/,
     )
   })
 
   it('loads NNN_name.sql files in order and rejects a gap', () => {
-    expect(loadMigrations(MIGRATIONS_DIR).map((m) => m.version)).toEqual([1])
+    expect(loadMigrations(MIGRATIONS_DIR).map((m) => m.version)).toEqual([1, 2, 3, 4])
     const dir = mkdtempSync(join(tmpdir(), 'dld-mig-'))
     writeFileSync(join(dir, '001_a.sql'), 'SELECT 1;')
     writeFileSync(join(dir, '003_c.sql'), 'SELECT 1;')

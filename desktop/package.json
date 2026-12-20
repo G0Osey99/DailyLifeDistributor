@@ -2,7 +2,7 @@
   "name": "daily-life-distributor",
   "version": "0.1.0",
   "private": true,
-  "description": "Daily Life Distributor: ships each day's devotional to every platform from one Mac.",
+  "description": "Airfold — desktop publishing planner and media handoffs.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -12,18 +12,34 @@
     "check": "biome check . && tsc --noEmit && vitest run",
     "test": "vitest run",
     "test:integration": "DLD_INTEGRATION=1 vitest run",
-    "sqlite:check": "node scripts/sqlite-runtime-check.mjs && ELECTRON_RUN_AS_NODE=1 electron scripts/sqlite-runtime-check.mjs"
+    "sqlite:check": "node scripts/sqlite-runtime-check.mjs && ELECTRON_RUN_AS_NODE=1 electron scripts/sqlite-runtime-check.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron dist/main.mjs",
+    "test:editor": "npm run build && node scripts/editor-smoke.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/manrope": "5.3.2",
+    "@js-temporal/polyfill": "0.5.1",
     "commander": "15.0.0",
+    "lucide-react": "1.94.0",
+    "mediabunny": "1.66.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "4.6.5"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.19.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "electron": "44.5.1",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.0.3"
-  }
+  },
+  "productName": "Airfold"
 }

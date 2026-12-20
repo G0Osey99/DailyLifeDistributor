@@ -139,9 +139,11 @@ describe('dld series', () => {
 describe('dld db', () => {
   it('migrates once, then has nothing to apply', async () => {
     const first = await dld(['db', 'migrate'])
-    expect(first.out).toMatch(/^Applied 001_init\.\nSchema 1 of 1: up to date \(.*dld\.db\)\.\n$/)
+    expect(first.out).toMatch(
+      /^Applied 001_init\.\nApplied 002_manual\.\nApplied 003_simulation\.\nApplied 004_processed\.\nSchema 4 of 4: up to date \(.*dld\.db\)\.\n$/,
+    )
     const second = await dld(['db', 'migrate'])
-    expect(second.out).toMatch(/^Nothing to apply\. Schema 1 of 1: up to date/)
+    expect(second.out).toMatch(/^Nothing to apply\. Schema 4 of 4: up to date/)
   })
 
   it('reports status: schema, rows, task states and the writer', async () => {
@@ -165,7 +167,7 @@ describe('dld db', () => {
     const { code, out } = await dld(['db', 'status'])
     expect(code).toBe(0)
     expect(out).toMatch(/^database\s+.*dld\.db \(\d+\.\d KB, wal\)$/m)
-    expect(out).toMatch(/^schema\s+1 of 1: up to date$/m)
+    expect(out).toMatch(/^schema\s+4 of 4: up to date$/m)
     expect(out).toMatch(/^series\s+Daily Life \(daily-life\) · default$/m)
     expect(out).toMatch(
       /^rows\s+series 1 · days 1 · tasks 2 · events \d+ · quota 0 · photos 0 · settings 1 · locks 1$/m,

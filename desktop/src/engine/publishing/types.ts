@@ -1,12 +1,35 @@
 import { z } from 'zod'
-export const destinations = ['youtube', 'wistia', 'vista'] as const
+export const destinations = ['youtube', 'wistia', 'vista', 'rock-daily', 'rock-email'] as const
 export type Destination = (typeof destinations)[number]
-export const outputIndex = { youtube: 0, wistia: 2, vista: 3 } as const
+export const outputIndex = {
+  youtube: 0,
+  wistia: 2,
+  vista: 3,
+  'rock-daily': 4,
+  'rock-email': 5,
+} as const
+// Only two dependencies control the queue (roadmap): YouTube supplies Email's link and Wistia
+// supplies Spotlight's media. A value typed in Planner removes the dependency.
+export const dependencies: Partial<
+  Record<Destination, { on: Destination; field: string; label: string }>
+> = {
+  'rock-email': { on: 'youtube', field: 'YouTube link', label: 'YouTube' },
+  'rock-daily': { on: 'wistia', field: 'Wistia video name', label: 'Wistia' },
+}
 const destination = z.enum(destinations).default('youtube')
-export const scenarios = ['normal', 'interrupted', 'unavailable', 'expired', 'profile'] as const
+export const scenarios = [
+  'normal',
+  'interrupted',
+  'unavailable',
+  'expired',
+  'profile',
+  'delayed',
+] as const
 // A failed social profile only exists where one post targets several profiles.
 export const scenariosFor = (d: Destination) =>
-  scenarios.filter((s) => s !== 'profile' || d === 'vista')
+  scenarios.filter(
+    (s) => (s !== 'profile' || d === 'vista') && (s !== 'delayed' || d === 'rock-daily'),
+  )
 export type Scenario = (typeof scenarios)[number]
 export const commandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('connection'), destination, enabled: z.boolean() }),
@@ -28,7 +51,16 @@ export type Plan = {
   title: string
   schedule: string
   publishAt?: string
-  file: { id: string; name: string; size: number; width: number; height: number; seconds: number }
+  needs?: Destination
+  file: {
+    id: string
+    name: string
+    size: number
+    width: number
+    height: number
+    seconds: number
+    slot?: 'video' | 'thumbnail' | 'photo'
+  }
   request: {
     method: string
     path: string
@@ -56,6 +88,10 @@ export type Checkpoint = {
   result?: string
   session?: string
   profiles?: ProfileResult[]
+  upstream?: { id: string; title: string }
+  link?: string
+  polls?: number
+  items?: { name: string; id: string }[]
 }
 export type Job = Plan &
   Checkpoint & {
@@ -69,7 +105,8 @@ export type Board = {
 export interface SimulationConnector {
   destination: Destination
   dailyStarts?: { zone: string; limit: number }
-  advance: (job: Job) => void
+  /** Returning 'waiting' marks a poll that found nothing new; it holds no transfer slot. */
+  advance: (job: Job) => unknown
 }
 
 export class SimulatedAuthError extends Error {}

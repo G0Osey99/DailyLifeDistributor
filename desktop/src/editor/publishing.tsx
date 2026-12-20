@@ -19,6 +19,7 @@ import {
   type Board,
   type Command,
   type Destination,
+  dependencies,
   destinations,
   type Job,
   outputIndex,
@@ -57,6 +58,7 @@ const scenariosLabel = {
   unavailable: 'Service outage',
   expired: 'Expired login',
   profile: 'One profile fails',
+  delayed: 'Slow Rock sync',
 }
 // The engine keeps short checkpoint names; people see what is happening instead.
 const phaseLabel: Record<string, string> = {
@@ -65,16 +67,40 @@ const phaseLabel: Record<string, string> = {
   'Encoding queued': 'Waiting to encode',
   Verifying: 'Checking schedule',
   Posting: 'Creating post',
+  'Creating item': 'Creating draft',
+  'Creating items': 'Creating sections',
+  'Saving fields': 'Saving fields',
+  Reconciling: 'Checking for earlier work',
 }
 const blurb: Record<Destination, string> = {
   youtube: 'Try uploads, scheduling and dropped connections. No Google account needed.',
   wistia: 'Try folder uploads and encoding checks. Rock sync stays manual.',
   vista: 'Try one scheduled post to Facebook and Instagram, including a failed profile.',
+  'rock-daily': 'Try the three sections and parent, waiting for the Wistia video to sync.',
+  'rock-email': 'Try a draft email with the Short’s link. Practice items never send.',
+}
+const runnerTitle: Record<Destination, string> = {
+  youtube: 'YouTube Shorts',
+  wistia: '',
+  vista: 'Instagram & Facebook',
+  'rock-daily': 'Rock · Daily Experience',
+  'rock-email': 'Rock · Email & SMS',
+}
+const runnerNote: Record<Destination, string> = {
+  youtube: 'Runs use saved copies of your dates. Later edits won’t change queued items.',
+  wistia: 'Processed videos stay local. Confirm Rock sync separately in Planner.',
+  vista: 'One post covers both profiles. Retry sends only a profile that failed.',
+  'rock-daily':
+    'Dates without a Wistia video name wait for that date’s Wistia run, then for Rock to sync it.',
+  'rock-email':
+    'Dates without a YouTube link wait for that date’s Short. Waiting holds no upload slot.',
 }
 const requestName: Record<Destination, string> = {
   youtube: 'YouTube',
   wistia: 'Wistia',
   vista: 'Vista Social',
+  'rock-daily': 'Rock Daily Experience',
+  'rock-email': 'Rock Email',
 }
 type Props = {
   date: string
@@ -126,7 +152,10 @@ function Connections({
                   <PlatformIcon index={index} />
                 </span>
                 <div>
-                  <h3>{platforms[index]}</h3>
+                  <h3>
+                    {index >= 4 ? 'Rock · ' : ''}
+                    {platforms[index]}
+                  </h3>
                   <p>
                     {connected ? 'Practice channel connected · Local only' : blurb[destination]}
                   </p>
@@ -259,7 +288,9 @@ function JobRow({
           {job.attempts ? `Attempt ${job.attempts}` : 'Not started'} · Details
         </summary>
         <p>
-          {job.file.name} · {job.file.width} × {job.file.height} · {job.file.seconds.toFixed(1)}s ·{' '}
+          {job.file.name} ·{' '}
+          {job.file.seconds > 0 &&
+            `${job.file.width} × ${job.file.height} · ${job.file.seconds.toFixed(1)}s · `}
           {bytes(job.file.size)}
         </p>
         {job.publishAt && Date.parse(job.publishAt) <= Date.parse(job.started) && (
@@ -284,6 +315,20 @@ function JobRow({
               </li>
             ))}
           </ul>
+        )}
+        {job.items && job.items.length > 0 && (
+          <ul className="profiles">
+            {job.items.map((item) => (
+              <li key={item.name} data-state="scheduled">
+                {item.name} · Created
+              </li>
+            ))}
+          </ul>
+        )}
+        {job.link && (
+          <p>
+            {job.destination === 'rock-email' ? 'YouTube link' : 'Spotlight video'} · {job.link}
+          </p>
         )}
         {job.result && <p>Practice ID · {job.result}</p>}
         <h3>Practice log</h3>
@@ -353,7 +398,6 @@ export function Publishing({
   }
   const connection = board.connections[destination]
   const isWistia = destination === 'wistia'
-  const isVista = destination === 'vista'
   const index = outputIndex[destination]
   const dates = week(anchor)
   const order = { running: 0, queued: 1, failed: 2, scheduled: 3, processed: 3, cancelled: 4 }
@@ -364,14 +408,24 @@ export function Publishing({
   const rows = dates.map((key) => {
     const day = days[key]
     const copy = day && outputs(day, settings)[index]
+    // A same-date upstream run fills the link or video name, as the engine does.
+    const need = dependencies[destination]
+    const source =
+      need &&
+      jobs
+        .filter((j) => j.destination === need.on && j.date === key && !j.sample)
+        .toSorted((a, b) => b.started.localeCompare(a.started))[0]
+    const missing =
+      copy?.missing.filter((m) => !(m === need?.field && source && source.state !== 'cancelled')) ??
+      []
     const existing = jobs.find(
       (j) =>
         j.destination === destination && j.date === key && !j.sample && j.state !== 'cancelled',
     )
     const reason = existing
       ? [phaseLabel[existing.phase] ?? existing.phase, copy?.heading].filter(Boolean).join(' · ')
-      : copy?.missing.length
-        ? `Needs ${copy.missing.join(', ')}`
+      : missing.length
+        ? `Needs ${missing.join(', ')}`
         : copy?.done
           ? 'Published by staff'
           : !day
@@ -539,9 +593,7 @@ export function Publishing({
                 </button>
               ))}
             </div>
-            <p className="note">
-              Spotify and the two Rock destinations go out through Staff handoff.
-            </p>
+            <p className="note">Spotify goes out through Staff handoff.</p>
             {!connection?.connected && (
               <div className="offline row">
                 <PauseCircle size={18} />
@@ -565,13 +617,7 @@ export function Publishing({
                   <PlatformIcon index={index} />
                 </span>
                 <div>
-                  <h2>
-                    {isWistia
-                      ? settings.folder
-                      : isVista
-                        ? 'Instagram & Facebook'
-                        : 'YouTube Shorts'}
-                  </h2>
+                  <h2>{isWistia ? settings.folder : runnerTitle[destination]}</h2>
                   <p>
                     {selected.length
                       ? `${selected.length} selected · ${isWistia ? 'Wistia' : zoneName(settings.zone)}`
@@ -634,11 +680,7 @@ export function Publishing({
               <small>
                 {sample
                   ? 'Cancel or retry the current sample before starting another.'
-                  : isWistia
-                    ? 'Processed videos stay local. Confirm Rock sync separately in Planner.'
-                    : isVista
-                      ? 'One post covers both profiles. Retry sends only a profile that failed.'
-                      : 'Runs use saved copies of your dates. Later edits won’t change queued items.'}
+                  : runnerNote[destination]}
               </small>
             </div>
             <div className="filters row">

@@ -1,13 +1,19 @@
 import { statSync } from 'node:fs'
 import { Temporal } from '@js-temporal/polyfill'
 import { FilePathSource, Input, MP4, QTFF, WEBM } from 'mediabunny'
-import { blank, type Day, preset } from '../../editor/day.js'
+import { blank, type Day, preset, type Slot } from '../../editor/day.js'
 import { resolveFile } from '../../editor/store.js'
 import type { Series } from '../config.js'
 import type { Db } from '../db/index.js'
 import type { Plan } from './types.js'
 
-type Builder = (series: Series, day: Day, file: Plan['file'], sample?: boolean) => Plan
+export type Builder = (
+  series: Series,
+  day: Day,
+  file: Plan['file'],
+  sample?: boolean,
+  upstream?: boolean,
+) => Plan
 
 export async function inspectVideo(path: string) {
   const input = new Input({ source: new FilePathSource(path), formats: [MP4, QTFF, WEBM] })
@@ -26,20 +32,39 @@ export async function inspectVideo(path: string) {
   }
 }
 
-export async function prepareVideo(db: Db, series: Series, day: Day, build: Builder) {
-  const asset = day.video
-  if (!asset) throw Error('Attach a vertical video first.')
-  const path = resolveFile(db, asset.id, 'video')
-  const metadata = await inspectVideo(path)
-  resolveFile(db, asset.id, 'video')
-  return build(series, day, {
-    ...metadata,
-    id: asset.id,
-    name: asset.name,
-    size: statSync(path).size,
-  })
+const attachName = {
+  video: 'a vertical video',
+  thumbnail: 'the email thumbnail',
+  photo: 'the verse photo',
 }
-export function samplePlan(series: Series, now: Date, build: Builder) {
+export async function prepareFile(
+  db: Db,
+  series: Series,
+  day: Day,
+  build: Builder,
+  slot: Slot = 'video',
+  upstream = false,
+) {
+  const asset = day[slot]
+  if (!asset) throw Error(`Attach ${attachName[slot]} first.`)
+  const path = resolveFile(db, asset.id, slot)
+  const metadata = slot === 'video' ? await inspectVideo(path) : { width: 0, height: 0, seconds: 0 }
+  resolveFile(db, asset.id, slot)
+  return build(
+    series,
+    day,
+    { ...metadata, id: asset.id, name: asset.name, size: statSync(path).size },
+    false,
+    upstream,
+  )
+}
+export function samplePlan(
+  series: Series,
+  now: Date,
+  build: Builder,
+  slot: Slot = 'video',
+  upstream = false,
+) {
   const date = Temporal.Instant.fromEpochMilliseconds(now.getTime())
     .toZonedDateTimeISO(series.timezone)
     .add({ days: 1 })
@@ -51,8 +76,18 @@ export function samplePlan(series: Series, now: Date, build: Builder) {
   day.tags = 'reflection, daily practice'
   day.times['YouTube Shorts'] = '14:00'
   day.times['Vista Social'] ??= '07:00'
+  day.prayer = 'Lord, help me notice you in the ordinary moments today.'
+  day.passage = 'Psalm 46:10'
+  day.scripture = 'Be still, and know that I am God.'
+  day.credit = 'Practice photo'
   day.video = { id: 'sample', size: 24 * 1024 ** 2, name: 'sample.mp4', offline: false }
-  return build(series, day, { ...day.video, width: 1080, height: 1920, seconds: 42 }, true)
+  day.thumbnail = { id: 'sample', size: 380 * 1024, name: 'sample-thumbnail.jpg', offline: false }
+  day.photo = { id: 'sample', size: 2 * 1024 ** 2, name: 'sample-photo.jpg', offline: false }
+  const file =
+    slot === 'video'
+      ? { ...day.video, width: 1080, height: 1920, seconds: 42 }
+      : { ...day[slot], id: 'sample', width: 0, height: 0, seconds: 0 }
+  return build(series, day, file as Plan['file'], true, upstream)
 }
 
 export function checkAspect(series: Series, file: Plan['file']) {

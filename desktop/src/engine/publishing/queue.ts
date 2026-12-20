@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { type Db, getSetting, recordEvent, setSetting } from '../db/index.js'
-import type { Board, Checkpoint, Job, Plan, Scenario, SimulationConnector } from './types.js'
-import { SimulatedAuthError } from './types.js'
+import type {
+  Board,
+  Checkpoint,
+  Destination,
+  Job,
+  Plan,
+  Scenario,
+  SimulationConnector,
+} from './types.js'
+import { dependencies, SimulatedAuthError } from './types.js'
 
 type Row = { id: string; state: Job['state']; snapshot: string; checkpoint: string }
 function decode(row: Row): Job {
@@ -26,6 +34,10 @@ function checkpoint(j: Job): Checkpoint {
     receipt,
     media,
     profiles,
+    upstream,
+    link,
+    polls,
+    items,
     log,
   } = j
   return {
@@ -41,6 +53,10 @@ function checkpoint(j: Job): Checkpoint {
     receipt,
     media,
     profiles,
+    upstream,
+    link,
+    polls,
+    items,
     log,
   }
 }
@@ -180,6 +196,32 @@ export class SimulationQueue {
       this.save(job, row.state)
     })
   }
+  /** The newest run for a date, cancelled or not; a different date's result never counts. */
+  latest(destination: Destination, date: string, sample: boolean) {
+    const row = this.db.one<Row>(
+      'SELECT * FROM simulation_jobs WHERE series_id=? AND destination=? AND date=? AND sample=? ORDER BY rowid DESC LIMIT 1',
+      this.series,
+      destination,
+      date,
+      Number(sample),
+    )
+    return row && decode(row)
+  }
+  /** True once the same date's upstream result is attached to the job. */
+  private resolve(job: Job) {
+    const need = dependencies[job.destination]
+    if (!job.needs || job.upstream || !need) return true
+    const source = this.latest(job.needs, job.date, job.sample)
+    if (!source || source.state === 'cancelled')
+      throw Error(
+        `The ${need.label} run for ${job.date} was cancelled or is missing. Cancel this item, add the ${need.field.toLowerCase()} in Planner or run ${need.label} again, then run it again.`,
+      )
+    if ((source.state !== 'scheduled' && source.state !== 'processed') || !source.result)
+      return false
+    job.upstream = { id: source.result, title: source.title }
+    job.log.push(`Using the ${need.label} result for ${job.date} · ${source.result}`)
+    return true
+  }
   // Each committed checkpoint is independently resumable after a restart.
   tick() {
     if (
@@ -195,14 +237,23 @@ export class SimulationQueue {
         this.series,
       )
       let advanced = 0
+      let changed = false
       for (const row of rows) {
         const job = decode(row)
         if (!this.connected(job.destination)) continue
         const connector = this.connectors.get(job.destination)
+        // Waiting for another destination or a remote sync holds no transfer slot.
+        let slot = true
         try {
           if (!connector) throw Error('Connector unavailable.')
-          this.validate(job)
-          if (job.state === 'queued') {
+          if (!this.resolve(job)) {
+            const waiting = `Waiting for ${dependencies[job.destination]?.label}`
+            if (job.phase === waiting) continue
+            job.phase = waiting
+            job.log.push(`${waiting} · ${job.date}`)
+            slot = false
+          } else if (job.state === 'queued') {
+            this.validate(job)
             job.state = 'running'
             job.phase = job.session ? 'Recovering' : 'Start'
             job.attempts++
@@ -216,7 +267,8 @@ export class SimulationQueue {
                 )
               setSetting(this.db, key, used + 1)
             }
-            connector.advance(job)
+            this.validate(job)
+            if (connector.advance(job) === 'waiting') slot = false
           }
         } catch (error) {
           job.message = error instanceof Error ? error.message : 'Simulation failed.'
@@ -226,9 +278,10 @@ export class SimulationQueue {
           if (error instanceof SimulatedAuthError) this.connect(job.destination, false)
         }
         this.save(job, row.state)
-        if (++advanced === 2) break
+        changed = true
+        if (slot && ++advanced === 2) break
       }
-      return advanced > 0
+      return changed
     })
   }
 }

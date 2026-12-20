@@ -7,6 +7,7 @@ import { blank, preset } from '../src/editor/day.js'
 import { parseSeries } from '../src/engine/config.js'
 import { open, saveSeries, setSetting } from '../src/engine/db/index.js'
 import type { SimulationQueue } from '../src/engine/publishing/queue.js'
+import { rockDailyPlan, rockEmailPlan } from '../src/engine/publishing/rock.js'
 import { publishing } from '../src/engine/publishing/service.js'
 import { samplePlan } from '../src/engine/publishing/video.js'
 import { vistaPlan } from '../src/engine/publishing/vista.js'
@@ -357,4 +358,173 @@ it('checks the caption, time, video and disabled state before planning a post', 
   expect(() => vistaPlan(off, day, plan.file)).toThrow(/disabled/)
   off.destinations.vista.enabled = true
   expect(JSON.stringify(vistaPlan(off, day, plan.file))).not.toContain('real-id')
+})
+
+const sample = (destination: string, scenario = 'normal') => ({
+  type: 'sample',
+  destination,
+  scenario,
+})
+function find(queue: SimulationQueue, destination: string) {
+  const job = queue.board().jobs.find((j) => j.destination === destination)
+  if (!job) throw Error(`Expected a ${destination} job`)
+  return job
+}
+function count(log: string[], text: string) {
+  return log.filter((line) => line.includes(text)).length
+}
+it('needs the same date’s YouTube run before an Email sample, then saves a draft that never sends', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('external call'))
+  const { queue, command } = fixture()
+  queue.connect('rock-email', true)
+  await expect(command(sample('rock-email'))).rejects.toThrow(/YouTube sample first/)
+  await command(sample('youtube'))
+  await command(sample('rock-email'))
+  queue.tick()
+  expect(find(queue, 'rock-email').phase).toBe('Waiting for YouTube')
+  finish(queue)
+  const yt = find(queue, 'youtube')
+  const email = find(queue, 'rock-email')
+  expect(email).toMatchObject({
+    state: 'processed',
+    phase: 'Draft saved',
+    title: 'Daily Life January 6, 2027',
+    needs: 'youtube',
+    upstream: { id: yt.result },
+    link: `https://www.youtube.com/watch?v=${yt.result}`,
+    request: { body: { AttributeValues: { Sent: 'No', Thumbnail: 'sample-thumbnail.jpg' } } },
+  })
+  expect(email.request.body).toMatchObject({
+    AttributeValues: { EmailMessage: expect.stringContaining("Here is today's Daily Life:") },
+  })
+  expect(count(email.log, 'POST /api/ContentChannelItems')).toBe(1)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('waits without holding a transfer slot and never uses another date’s result', async () => {
+  const { queue, command } = fixture()
+  for (const d of ['wistia', 'vista', 'rock-email']) queue.connect(d, true)
+  queue.enqueue([{ ...plan, date: '2027-01-07' }], 'normal')
+  finish(queue)
+  // Only the next day's Short exists, so the email for the 6th must keep waiting.
+  queue.enqueue([{ ...plan, date: '2027-01-06' }], 'normal')
+  queue.connect('youtube', false)
+  queue.enqueue([samplePlan(series, now, rockEmailPlan, 'thumbnail', true)], 'normal')
+  await command(sample('wistia'))
+  await command(sample('vista'))
+  queue.tick()
+  expect(find(queue, 'rock-email').phase).toBe('Waiting for YouTube')
+  expect(find(queue, 'wistia').state).toBe('running')
+  expect(find(queue, 'vista').state).toBe('running')
+  finish(queue)
+  expect(find(queue, 'rock-email')).toMatchObject({ state: 'queued', phase: 'Waiting for YouTube' })
+  const pending = queue
+    .board()
+    .jobs.find((j) => j.destination === 'youtube' && j.date === '2027-01-06')
+  queue.control(pending?.id ?? '', 'cancel')
+  finish(queue)
+  expect(find(queue, 'rock-email').state).toBe('failed')
+  expect(find(queue, 'rock-email').message).toMatch(/YouTube run for 2027-01-06 was cancelled/)
+})
+it('finds an Email item Rock accepted before a dropped reply instead of creating another', async () => {
+  const { queue, command } = fixture()
+  queue.connect('rock-email', true)
+  await command(sample('youtube'))
+  await command(sample('rock-email', 'interrupted'))
+  finish(queue)
+  const email = find(queue, 'rock-email')
+  expect(email.state).toBe('processed')
+  expect(email.log.join(' ')).toContain('1 match from this run · reusing')
+  expect(email.items).toHaveLength(1)
+})
+it('waits for Wistia and Rock sync, then builds three sections and the parent', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('external call'))
+  const { queue, command } = fixture()
+  queue.connect('wistia', true)
+  queue.connect('rock-daily', true)
+  await expect(command(sample('rock-daily'))).rejects.toThrow(/Wistia sample first/)
+  await command(sample('wistia'))
+  await command(sample('rock-daily', 'delayed'))
+  finish(queue)
+  const daily = find(queue, 'rock-daily')
+  expect(daily).toMatchObject({
+    state: 'scheduled',
+    title: 'Daily Life January 6, 2027',
+    upstream: { title: 'app 270106' },
+    link: 'app 270106',
+  })
+  expect(count(daily.log, 'not synced yet')).toBe(5)
+  expect(daily.items?.map((i) => i.name)).toEqual(['Reflection', 'Vista', 'Spotlight', 'Parent'])
+  expect(daily.log.join('\n')).toMatch(/Spotlight · .* · media app 270106/)
+  expect(daily.result).toBe(daily.items?.[3]?.id)
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('resumes a partial Daily Experience without duplicating a section', async () => {
+  const { queue, command } = fixture()
+  queue.connect('wistia', true)
+  queue.connect('rock-daily', true)
+  await command(sample('wistia'))
+  await command(sample('rock-daily', 'interrupted'))
+  finish(queue)
+  const daily = find(queue, 'rock-daily')
+  expect(daily.state).toBe('scheduled')
+  expect(daily.items?.map((i) => i.name)).toEqual(['Reflection', 'Vista', 'Spotlight', 'Parent'])
+  expect(count(daily.log, 'POST /api/ContentChannelItems · Spotlight')).toBe(1)
+  expect(daily.log.join(' ')).toContain('GET Spotlight by title and date · 1 match')
+})
+it('keeps Rock outages and expired logins to the affected destination', async () => {
+  const { queue, command } = fixture()
+  queue.connect('wistia', true)
+  queue.connect('rock-daily', true)
+  queue.connect('rock-email', true)
+  await command(sample('wistia'))
+  await command(sample('rock-daily', 'unavailable'))
+  finish(queue)
+  const outage = find(queue, 'rock-daily')
+  expect(outage).toMatchObject({ state: 'failed', retries: 3 })
+  queue.control(outage.id, 'retry')
+  finish(queue)
+  expect(find(queue, 'rock-daily').state).toBe('scheduled')
+  expect(count(find(queue, 'rock-daily').log, 'BinaryFiles/Upload')).toBe(1)
+  await command(sample('youtube'))
+  await command(sample('rock-email', 'expired'))
+  finish(queue)
+  expect(queue.connected('rock-email')).toBe(false)
+  expect(queue.connected('rock-daily')).toBe(true)
+  expect(find(queue, 'youtube').state).toBe('scheduled')
+})
+it('checks Rock content and uses Planner values without waiting', async () => {
+  const { command } = fixture()
+  const day = {
+    ...blank('2027-02-04', preset(series)),
+    title: 'Still',
+    description: 'Today',
+    youtube: 'https://www.youtube.com/shorts/abcdefghijk',
+    wistia: 'app 270204',
+    prayer: 'Amen',
+    passage: 'Psalm 23',
+    scripture: 'The Lord is my shepherd.',
+    credit: 'Photo by someone',
+  }
+  const image = { ...plan.file, width: 0, height: 0, seconds: 0, name: 'image.jpg' }
+  expect(() => rockEmailPlan(series, day, image)).toThrow(/Email thumbnail/)
+  const withImages = {
+    ...day,
+    thumbnail: { ...image, offline: false },
+    photo: { ...image, offline: false },
+  }
+  const email = rockEmailPlan(series, withImages, image)
+  expect(email.needs).toBeUndefined()
+  expect(email.request.body).toMatchObject({
+    AttributeValues: { YouTubeLink: 'https://www.youtube.com/shorts/abcdefghijk' },
+  })
+  expect(() => rockEmailPlan(series, { ...withImages, youtube: '' }, image)).toThrow(
+    /YouTube link. Add it in Planner/,
+  )
+  expect(rockEmailPlan(series, { ...withImages, youtube: '' }, image, false, true).needs).toBe(
+    'youtube',
+  )
+  expect(rockDailyPlan(series, withImages, image).needs).toBeUndefined()
+  expect(() => rockDailyPlan(series, { ...withImages, prayer: '' }, image)).toThrow(/Prayer/)
+  expect(JSON.stringify(rockDailyPlan(series, withImages, image))).not.toContain('3c569f1a')
+  await expect(command(sample('rock-email', 'delayed'))).rejects.toThrow(/does not apply/)
 })
